@@ -85,6 +85,7 @@ onUnmounted(() => {
     </view>
     <view class="content">
       <PendingSubmission v-if="(pending && !writing) || storageError" :code="pending?.input.object.containerCode" :request-id="pending?.input.requestId"
+        :hint="storageError ? undefined : '可继续扫描其他箱或料车。核实本容器结果后，可重试原请求。'"
         :reason="pending?.reason" :storage-error="storageError" :busy="busy" @reload="resume" />
       <view v-else-if="!object" class="card empty">请先扫描作业对象<view class="empty-hint">识别后查看关联信息，再确认提交</view></view>
       <view v-else-if="!object.totalMaterialQuantity && object.scanType === 'BOX'" class="card empty">当前对象无可处理物料<view class="empty-hint">请核对对象或扫描其他容器</view></view>

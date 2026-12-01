@@ -102,20 +102,20 @@ describe('warehouse application', () => {
     expect(flow.object.value).toBe(selected);
     expect(flow.canSubmit.value).toBe(true);
   });
-  it.each(['MES', 'SAP'])('retains state on %s failure with no automatic retries; manual retry sends a new UUID', async (stage) => {
+  it.each(['MES', 'SAP'])('requires a fresh scan after an explicit %s refusal and submits it with a new UUID', async (stage) => {
     const flow = useWarehouseApplication();
     await finish(flow.scan(`BOX-APPLY-${stage}-FAIL`));
-    const selected = flow.object.value;
     const transport = vi.spyOn(mock, 'resolveMockRequest');
     await finish(flow.submit());
     expect(flow.notice.value?.text).toContain(stage);
     expect(flow.notice.value?.error).toBe(true);
-    expect(flow.object.value).toBe(selected);
+    expect(flow.canSubmit.value).toBe(false);
     expect(transport).toHaveBeenCalledOnce();
     const first = (transport.mock.lastCall?.[0].data as { requestId: string }).requestId;
+    await finish(flow.scan(`BOX-APPLY-${stage}-FAIL`));
     await finish(flow.submit());
     expect((transport.mock.lastCall?.[0].data as { requestId: string }).requestId).not.toBe(first);
-    expect(transport).toHaveBeenCalledTimes(2);
+    expect(transport).toHaveBeenCalledTimes(3);
   });
   it('detects latest container versions before submission without changing material bindings', async () => {
     const flow = useWarehouseApplication();

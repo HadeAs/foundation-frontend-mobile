@@ -3,19 +3,19 @@ import { warehouseApplicationApi as api, type ApplicationObject, type BoxMateria
 import type { MaterialLine } from '../services/vehicleLoading';
 import type { LocationContainer } from '../services/locationBinding';
 import { ApiRequestError, requestId } from '../services/nariRequest';
-import { usePendingSubmission, validSubmission, type SubmissionInput } from './usePendingSubmission';
+import { useWarehouseApplicationPending } from './useWarehouseApplicationPending';
 
 export function useWarehouseApplication() {
   const object = shallowRef<ApplicationObject | null>(null);
   const detail = shallowRef<BoxMaterials | null>(null);
   const busy = ref(false);
   const writing = ref(false);
-  const saved = usePendingSubmission<SubmissionInput>('warehouse-applications', validSubmission);
+  const saved = useWarehouseApplicationPending();
   const { pending, storageError } = saved;
   const notice = ref<{ text: string; error: boolean } | null>(null);
-  const disabled = computed(() => busy.value || writing.value || !!detail.value || !!pending.value || !!storageError.value);
+  const disabled = computed(() => busy.value || writing.value || !!detail.value || !!storageError.value);
   const canSubmit = computed(() => !busy.value && !writing.value && !detail.value && !storageError.value &&
-    (!!pending.value || !!object.value?.eligibility.allowed && object.value.totalMaterialQuantity > 0));
+    (object.value ? object.value.eligibility.allowed && object.value.totalMaterialQuantity > 0 : !!pending.value));
   const orders = computed(() => {
     const groups = new Map<string, { quantity: number; boxes: Map<string, MaterialLine[]> }>();
     for (const box of object.value?.boxes ?? []) {
@@ -43,10 +43,10 @@ export function useWarehouseApplication() {
   let generation = 0;
   let active = true;
   function notify(text: string, error = false) { notice.value = { text, error }; }
-  function resetView() { generation++; object.value = null; detail.value = null; busy.value = false; notice.value = null; }
-  function clear() { if (!pending.value && !storageError.value && !writing.value) resetView(); }
+  function resetView() { generation++; saved.select(null); object.value = null; detail.value = null; busy.value = false; notice.value = null; }
+  function clear() { if (!storageError.value && !writing.value) resetView(); }
   function pause() { active = false; resetView(); }
-  function resume() { active = true; if (!writing.value) saved.restore(); }
+  function resume() { active = true; if (!writing.value) saved.restore(object.value?.object); }
   async function run(action: (current: () => boolean) => Promise<void>) {
     if (busy.value || !active || !saved.sameScope()) return;
     const id = generation;
@@ -92,6 +92,7 @@ export function useWarehouseApplication() {
         (result.object.containerType === 'BOX' && (result.boxes.length > 1 || result.boxes.some((box) => box.boxCode !== result.object.containerCode || box.version !== result.object.version)))) {
         throw new Error('对象或物料信息不完整，请重新扫描');
       }
+      saved.restore(result.object);
       object.value = result;
       if (!result.eligibility.allowed) notify(result.eligibility.reason!, true);
       else if (!result.totalMaterialQuantity) notify('当前对象无可处理物料', true);
@@ -116,26 +117,33 @@ export function useWarehouseApplication() {
     const value = object.value?.object;
     const input = pending.value?.input || { requestId: requestId(), object: { containerType: value!.containerType, containerCode: value!.containerCode }, version: value!.version };
     await run(async (current) => {
-      saved.save(input, pending.value?.reason || '正在确认本次缴库申请结果');
+      saved.begin(input, replay);
       writing.value = true;
       try {
-        let result;
-        try { result = await api.submit(input.object, input.version, input.requestId); }
-        catch (error) {
-          // 409 also covers partial/unknown processing; it does not prove that no SAP/WMS work happened.
-          if (!replay && error instanceof ApiRequestError && error.statusCode >= 400 && error.statusCode < 500 && ![408, 409].includes(error.statusCode)) saved.finish(input.requestId);
-          throw error;
-        }
+        const result = await api.submit(input.object, input.version, input.requestId);
         if (result != null && (typeof result !== 'object' || Array.isArray(result) || 'resultType' in result ||
           (result.requestId != null && result.requestId !== input.requestId))) {
           throw new Error('申请回执与本次请求不一致，请核实后重试原请求');
         }
-        saved.finish(input.requestId);
+        saved.settle(input.requestId);
         if (!current()) return;
         resetView();
         const sapNos = Array.isArray(result?.sapDocumentNos) ? result.sapDocumentNos.filter(no => text(no)) : [];
         notify(sapNos.length ? `缴库申请成功，缴库单号：${sapNos.join('、')}` : '缴库申请成功');
-      } catch (error) { saved.failed(error); throw error; }
+      } catch (error) {
+        if (!storageError.value) {
+          // 408/409 can represent a partial SAP operation. Keep the original request for that container.
+          if (!replay && error instanceof ApiRequestError && error.statusCode >= 400 && error.statusCode < 500 && ![408, 409].includes(error.statusCode)) {
+            saved.settle(input.requestId);
+            if (current() && object.value) {
+              object.value = { ...object.value, eligibility: { allowed: false, reason: error.message } };
+            }
+          } else {
+            saved.settle(input.requestId, error instanceof Error && error.message || '请求失败，请核实结果');
+          }
+        }
+        throw error;
+      }
       finally { writing.value = false; }
     });
   }

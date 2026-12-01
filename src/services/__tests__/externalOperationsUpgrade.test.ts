@@ -47,7 +47,7 @@ describe.each(['shipping', 'application'] as const)('%s external checkpoint reco
   it('keeps exact UUID and old version through clear, scanning and reopening without automatic writes', async () => {
     const { flow, create, get, send } = setup(); await flow.scan('BOX-1'); await flow.submit();
     const original = JSON.parse(JSON.stringify(flow.pending.value!.input));
-    flow.clear(); await flow.scan('BOX-2'); expect(get).toHaveBeenCalledOnce();
+    flow.clear(); await flow.scan('BOX-2'); expect(get).toHaveBeenCalledTimes(kind === 'application' ? 2 : 1);
     flow.pause(); const reopened = create(); reopened.resume();
     expect(reopened.pending.value?.input).toEqual(original); expect(reopened.canSubmit.value).toBe(true); expect(send).toHaveBeenCalledOnce();
     await reopened.submit(); expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
@@ -210,7 +210,7 @@ describe('traffic receipt refresh', () => {
   });
 });
 
-it.each(['shipping', 'application', 'cleanup', 'receiving'] as const)('restores the %s pending card with scanning/clear locked, navigation available and explicit retry', async kind => {
+it.each(['shipping', 'application', 'cleanup', 'receiving'] as const)('restores the %s pending card with menu-specific scan controls and an explicit retry', async kind => {
   let page;
   let send;
   if (kind === 'cleanup') {
@@ -237,8 +237,8 @@ it.each(['shipping', 'application', 'cleanup', 'receiving'] as const)('restores 
   const wrapper = mount(page, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
   hooks.show.forEach(fn => fn()); await flushPromises();
   expect(wrapper.get('.pending-submission').text()).toContain('BOX-1');
-  expect(wrapper.findComponent(ScanInput).props('disabled')).toBe(true);
-  expect(wrapper.get('.footer button').attributes('disabled')).toBeDefined();
+  expect(wrapper.findComponent(ScanInput).props('disabled')).toBe(kind !== 'application');
+  expect(wrapper.get('.footer button').attributes('disabled') !== undefined).toBe(kind !== 'application');
   expect(wrapper.get('.nav-back').attributes('disabled')).toBeUndefined();
   await wrapper.get('.nav-back').trigger('tap'); expect(uni.navigateBack).toHaveBeenCalledOnce();
   expect(send).toHaveBeenCalledOnce();

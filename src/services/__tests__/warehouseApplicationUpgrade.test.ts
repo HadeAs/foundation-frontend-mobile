@@ -112,11 +112,25 @@ describe('warehouse application 2026-10-12.1', () => {
       await flow.submit(); expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0]); expect(flow.object.value).toBeNull();
     }
   );
-  it('submits a new complete request after an explicit refusal without resuming backend stages', async () => {
-    const flow = await ready(); const submit = vi.spyOn(api, 'submit').mockRejectedValueOnce(new ApiRequestError('MES 校验失败', 400))
+  it('requires a fresh eligible snapshot before reapplying for a box explicitly refused by SAP', async () => {
+    const flow = await ready();
+    const reason = '领料金额比例不足';
+    const send = vi.spyOn(api, 'submit').mockRejectedValueOnce(new ApiRequestError(reason, 422))
       .mockImplementationOnce(async (_target, _version, id) => receipt(id!));
-    await flow.submit(); expect(flow.notice.value?.text).toBe('MES 校验失败'); await flow.submit();
-    expect(submit.mock.calls[1][2]).not.toBe(submit.mock.calls[0][2]); expect(submit.mock.calls[1].slice(0, 2)).toEqual(submit.mock.calls[0].slice(0, 2));
+    await flow.submit();
+    expect(flow.notice.value?.text).toBe(reason);
+    expect(flow.pending.value).toBeNull();
+    expect(flow.canSubmit.value).toBe(false);
+    await flow.submit();
+    const blocked = object(); blocked.eligibility = { allowed: false, reason };
+    vi.mocked(api.getObject).mockResolvedValueOnce(blocked);
+    await flow.scan('BOX-1'); await flow.submit();
+    expect(send).toHaveBeenCalledOnce();
+    const qualified = object(); qualified.object.version = qualified.boxes[0].version = 10;
+    vi.mocked(api.getObject).mockResolvedValueOnce(qualified);
+    await flow.scan('BOX-1'); await flow.submit();
+    expect(send.mock.calls[1].slice(0, 2)).toEqual([{ containerType: 'BOX', containerCode: 'BOX-1' }, 10]);
+    expect(send.mock.calls[1][2]).not.toBe(send.mock.calls[0][2]);
   });
   it.each([
     ['BOX', { wmsPendingCreated: false, sapDocumentNos: ['SAP-1', 'SAP-2'] }, '缴库申请成功，缴库单号：SAP-1、SAP-2'],
@@ -141,6 +155,74 @@ describe('warehouse application 2026-10-12.1', () => {
     expect(reopened.pending.value).toBeNull();
     expect(useWarehouseApplication().pending.value).toBeNull();
     expect(reopened.canSubmit.value).toBe(false);
+  });
+  it('scans and submits another eligible box while retaining each uncertain SAP request across re-entry', async () => {
+    const first = object();
+    const second = object();
+    second.scanCode = second.object.containerCode = second.boxes[0].boxCode = 'BOX-2';
+    second.object.version = second.boxes[0].version = 21;
+    const get = vi.spyOn(api, 'getObject').mockImplementation(async code => code === 'BOX-1' ? first : second);
+    const send = vi.spyOn(api, 'submit').mockRejectedValueOnce(new ApiRequestError('SAP 拒绝，领料金额比例不足', 409))
+      .mockRejectedValueOnce(new Error('网络中断')).mockImplementation(async (_target, _version, id) => receipt(id!));
+    const page = mount(ApplicationPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
+    try {
+      hooks.show.forEach(show => show());
+      const scan = async (code: string) => {
+        expect(page.getComponent(ScanInput).props('disabled')).toBe(false);
+        page.getComponent(ScanInput).vm.$emit('scan', code); await flushPromises();
+      };
+      const confirm = async () => { await page.get('.footer .primary').trigger('tap'); await flushPromises(); };
+      await scan('BOX-1'); await confirm();
+      expect(page.get('.pending-submission').text()).toContain('领料金额比例不足');
+      // A disabled or ineligible second box must not submit the previous box's request.
+      second.eligibility = { allowed: false, reason: '本箱暂不可申请' };
+      await scan('BOX-2'); await confirm();
+      expect(page.find('.pending-submission').exists()).toBe(false);
+      expect(send).toHaveBeenCalledOnce();
+      second.eligibility = { allowed: true };
+      await scan('BOX-2'); await confirm();
+      expect(get.mock.calls.map(([code]) => code)).toEqual(['BOX-1', 'BOX-2', 'BOX-2']);
+      expect(send.mock.calls[1].slice(0, 2)).toEqual([{ containerType: 'BOX', containerCode: 'BOX-2' }, 21]);
+      expect(send.mock.calls[1][2]).not.toBe(send.mock.calls[0][2]);
+      expect(page.get('.pending-submission').text()).toContain('BOX-2');
+      await page.get('.footer button').trigger('tap');
+      expect(page.find('.pending-submission').exists()).toBe(false);
+    } finally { page.unmount(); }
+
+    const reopened = useWarehouseApplication();
+    await reopened.scan('BOX-2'); await reopened.submit();
+    expect(send.mock.calls[2]).toEqual(send.mock.calls[1]);
+    first.eligibility = { allowed: false, reason: '领料金额比例不足' };
+    await reopened.scan('BOX-1'); await reopened.submit();
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(reopened.pending.value?.input.requestId).toBe(send.mock.calls[0][2]);
+    expect(reopened.notice.value?.text).toBe('领料金额比例不足');
+    expect(reopened.disabled.value).toBe(false);
+  });
+
+  it('submits a new box successfully without discarding a legacy SAP checkpoint for the first box', async () => {
+    const flow = await ready();
+    const send = vi.spyOn(api, 'submit').mockRejectedValueOnce(new ApiRequestError('SAP 拒绝，领料金额比例不足', 503))
+      .mockImplementation(async (_target, _version, id) => receipt(id!));
+    const set = vi.spyOn(uni, 'setStorageSync');
+    await flow.submit();
+    const [key] = set.mock.calls[0];
+    const original = flow.pending.value!;
+    uni.setStorageSync(key, original);
+    const page = useWarehouseApplication();
+    const second = object();
+    second.scanCode = second.object.containerCode = second.boxes[0].boxCode = 'BOX-2';
+    second.object.version = second.boxes[0].version = 14;
+    vi.mocked(api.getObject).mockResolvedValueOnce(second);
+    await page.scan('BOX-2'); await page.submit();
+    expect(send.mock.calls[1].slice(0, 2)).toEqual([{ containerType: 'BOX', containerCode: 'BOX-2' }, 14]);
+    expect(send.mock.calls[1][2]).not.toBe(original.input.requestId);
+    expect(page.notice.value?.text).toContain('缴库申请成功');
+    expect(page.pending.value).toBeNull();
+    await page.scan('BOX-1');
+    expect(page.pending.value).toEqual(original);
+    await page.submit();
+    expect(send.mock.calls[2]).toEqual(send.mock.calls[0]);
   });
   it('shows processing without a pending warning until the result is unknown', async () => {
     vi.spyOn(api, 'getObject').mockResolvedValue(object());

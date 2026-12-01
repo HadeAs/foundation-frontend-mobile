@@ -1,5 +1,5 @@
 <script setup lang="ts">
-defineProps<{ code?: string; requestId?: string; reason?: string; storageError?: string; busy: boolean }>();
+defineProps<{ code?: string; requestId?: string; reason?: string; storageError?: string; hint?: string; busy: boolean }>();
 defineEmits<{ reload: [] }>();
 </script>
 
@@ -9,7 +9,7 @@ defineEmits<{ reload: [] }>();
     <view v-if="code">容器编号：{{ code }}</view>
     <view v-if="requestId">请求标识：{{ requestId }}</view>
     <view>{{ storageError || reason }}</view>
-    <view>请保留本次操作信息，核实结果后继续处理。</view>
+    <view>{{ hint || '请保留本次操作信息，核实结果后继续处理。' }}</view>
     <button v-if="storageError" :disabled="busy" @tap="$emit('reload')">重新读取本地记录</button>
   </view>
 </template>

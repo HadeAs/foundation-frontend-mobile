@@ -3204,8 +3204,8 @@
             return page('<div class="nari-task-filters landmark-filters">' + select('scope', '地标范围', [['', '全部地标'], ['STANDARD', '斯坦德潜伏车地标']]) +
               select('floor', '楼层', [['', '全部楼层'], ...[1,2,3,4].map(n => [String(n), n + ' 楼'])]) + '</div>' +
               panel('地标', rows.length + ' 个', rows.slice(0, f.limit).map(row => '<div class="wb-card"><div class="wb-row"><strong>' + row.code +
-                '</strong><span class="nari-tag">' + row.status + '</span></div><small>' + row.floor + ' 楼 · ' + row.name + '</small></div>').join('') +
-                (rows.length > f.limit ? button('more-landmarks', '加载更多') : ''), true));
+                '</strong><span class="nari-tag">' + row.status + '</span></div><small>' + row.floor + ' 楼 · ' + row.name + '</small></div>').join(''), true),
+              rows.length > f.limit ? button('more-landmarks', '加载更多') : '');
           }
           function logisticsCancelScreen() {
             var tasks = state.cancelTasks;
@@ -6532,7 +6532,7 @@
                   records.limit += 20;
                   render();
                 }
-                if (state.screen === 'landmark-query' && list.querySelector('[data-wb="more-landmarks"]')) { landmarkFilter.limit += 20; render(); }
+                if (state.screen === 'landmark-query' && root.querySelector('[data-wb="more-landmarks"]')) { landmarkFilter.limit += 20; render(); }
                 if (state.screen === 'pending-tasks' && state.tasks.items.length < state.tasks.total) loadTasks(false);
               },
               true,

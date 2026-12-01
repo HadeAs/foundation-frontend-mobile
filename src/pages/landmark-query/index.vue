@@ -57,6 +57,7 @@ function changeFilter(kind: 'scope' | 'floor', event: { detail: { value: number 
   filter.value = index; resetList();
 }
 function loadMore() { if (!loading.value && !error.value && page.value < pages.value) void load(page.value + 1); }
+function retry() { if (!loading.value && error.value) void load(failedPage); }
 function refresh() { if (active && !loading.value) { refreshing.value = true; void load(1); } }
 function pause() { active = false; revision++; clearTimeout(timer); notice.value = ''; loading.value = false; refreshing.value = false; }
 function goBack() { uni.navigateBack({ delta: 1 }); }
@@ -85,13 +86,13 @@ onUnmounted(pause);
           <view class="row-heading"><text class="code">{{ row.locationCode }}</text><text class="tag">{{ statusNames[row.status] || '未知' }}</text></view>
           <view class="meta">{{ row.floorNumber }} 楼<text v-if="row.locationName"> · {{ row.locationName }}</text></view>
         </view>
-        <view class="list-state" role="status">
-          <text v-if="loading">{{ refreshing ? '刷新中…' : '加载中…' }}</text>
-          <button v-else-if="error" @tap="load(failedPage)">加载失败，点击重试</button>
-          <text v-else-if="!rows.length">暂无地标</text>
-          <button v-else-if="page < pages" @tap="loadMore">加载更多</button>
-        </view>
+        <view v-if="!loading && !error && !rows.length" class="empty">暂无地标</view>
       </scroll-view>
+      <view v-if="loading || error || page < pages" class="list-state" role="status">
+        <text v-if="loading">{{ refreshing ? '刷新中…' : '加载中…' }}</text>
+        <button v-else-if="error" @tap="retry">加载失败，点击重试</button>
+        <button v-else @tap="loadMore">加载更多</button>
+      </view>
     </view>
   </view>
 </template>
@@ -103,17 +104,18 @@ onUnmounted(pause);
 button { margin: 0; background: transparent; color: #087779; font-size: 26rpx; }
 button::after { border: 0; }
 .nav-back { padding: 0; text-align: left; color: white; font-weight: 600; }
-.filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10rpx; margin: 16rpx 20rpx 14rpx; }
+.filters { flex-shrink: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10rpx; margin: 16rpx 20rpx 14rpx; }
 .picker-field { display: flex; align-items: center; justify-content: space-between; gap: 4rpx; min-height: 72rpx; padding: 8rpx 12rpx; border: 1px solid #9fbfc5; border-radius: 8rpx; background: white; font-size: 26rpx; }
-.panel { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; margin: 0 20rpx calc(14rpx + env(safe-area-inset-bottom)); border: 1px solid #cee1e3; border-radius: 10rpx; background: white; }
+.panel { flex: 1; height: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; margin: 0 20rpx calc(14rpx + env(safe-area-inset-bottom)); border: 1px solid #cee1e3; border-radius: 10rpx; background: white; }
 .heading, .row-heading { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
 .heading { flex-shrink: 0; padding: 12rpx 16rpx; border-bottom: 1px solid #dfebed; font-size: 28rpx; font-weight: 600; }
-.list { flex: 0 1 auto; min-height: 0; height: auto; }
+.list { flex: 1; height: 0; min-height: 0; }
 .row { margin: 0 16rpx; padding: 16rpx 0; border-bottom: 1px solid #dfebeb; overflow-wrap: anywhere; }
 .code { min-width: 0; font-size: 28rpx; font-weight: 600; }
 .tag { flex-shrink: 0; padding: 4rpx 12rpx; border-radius: 24rpx; background: #e6f6f6; color: #087779; font-size: 24rpx; }
-.meta, .list-state { font-size: 24rpx; color: #687f85; }
+.meta, .empty, .list-state { font-size: 24rpx; color: #687f85; }
 .meta { margin-top: 6rpx; }
-.list-state { text-align: center; }
-.list-state > text { display: block; padding: 20rpx; }
+.empty { text-align: center; padding: 20rpx; }
+.list-state { flex-shrink: 0; text-align: center; border-top: 1px solid #dfebed; }
+.list-state > text, .list-state button { display: block; height: 76rpx; line-height: 76rpx; }
 </style>
