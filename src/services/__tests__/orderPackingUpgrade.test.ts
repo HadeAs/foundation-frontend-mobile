@@ -157,13 +157,13 @@ describe('order packing 2026-10-12.1', () => {
     await flow.submit(); expect(flow.box.value).not.toBeNull(); expect(flow.notice.value?.error).toBe(true);
     await flow.submit(); expect(bind.mock.calls[1]).toEqual(bind.mock.calls[0]); expect(flow.box.value).toBeNull();
   });
-  it('prevents duplicates and ignores a late confirmation after hide/reset', async () => {
-    const flow = await ready(); let resolve!: (result: BoxBindingResult) => void;
+  it('prevents duplicates and ignores a late confirmation after exit/reset', async () => {
+    let flow = await ready(); let resolve!: (result: BoxBindingResult) => void;
     const bind = vi.spyOn(api, 'bindByOrder').mockImplementation(() => new Promise(done => { resolve = done; }));
-    const work = flow.submit(); await flow.submit(); expect(bind).toHaveBeenCalledOnce(); flow.pause();
+    const work = flow.submit(); await flow.submit(); expect(bind).toHaveBeenCalledOnce(); flow.dispose();
     resolve(confirmation(bind.mock.calls[0][5]!.requestId!)); await work;
     expect(flow.box.value).toBeNull(); expect(flow.mixed.value).toBeNull(); expect(flow.representative.value).toBeNull(); expect(flow.notice.value).toBeNull();
-    await flow.scan('BOX-1'); expect(api.getBox).toHaveBeenCalledOnce(); flow.resume(); await flow.scan('BOX-1'); expect(flow.box.value).not.toBeNull();
+    await flow.scan('BOX-1'); expect(api.getBox).toHaveBeenCalledOnce(); flow = useOrderPacking(); flow.resume(); await flow.scan('BOX-1'); expect(flow.box.value).not.toBeNull();
   });
   it('renders actual content/counts, a read-only order and optional batch with no missing-name separator', async () => {
     vi.spyOn(api, 'getBox').mockResolvedValue(boundBox()); vi.spyOn(api, 'getPanel').mockResolvedValue(panel());
@@ -179,7 +179,9 @@ describe('order packing 2026-10-12.1', () => {
       expect(wrapper.get('[role="dialog"]').attributes('aria-label')).toBe('混料确认'); expect(wrapper.getComponent(ScanInput).props('disabled')).toBe(true);
       expect(wrapper.get('[aria-label="数量"]').attributes('disabled')).toBeDefined(); expect(wrapper.findAll('.footer button')[0].attributes('disabled')).toBeDefined();
       await wrapper.findAll('.modal-actions button')[0].trigger('tap'); expect(wrapper.text()).toContain(panelCode);
-      hooks.hide.forEach(hide => hide()); await wrapper.vm.$nextTick(); expect(wrapper.find('.box-card').exists()).toBe(false);
+      hooks.hide.forEach(hide => hide()); hooks.show.forEach(show => show()); await wrapper.vm.$nextTick();
+      expect(wrapper.get('.box-card').text()).toContain('BOX-1');
+      expect((wrapper.get('[aria-label="数量"]').element as HTMLInputElement).value).toBe('2');
     } finally { wrapper.unmount(); }
   });
   it('declines a binding-mode switch by invalidating only the scan, without sending unbind', async () => {

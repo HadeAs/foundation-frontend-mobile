@@ -176,21 +176,21 @@ describe('vehicle unloading 2026-10-12.1', () => {
     expect(flow.confirmation.value).toBe('selected'); expect(unload).toHaveBeenCalledOnce();
     resolve(receipt(unload.mock.calls[0][3]!)); await work; expect(flow.vehicle.value).toBeNull();
   });
-  it('clears hidden contexts, blocks hidden scans and ignores late queries after resuming', async () => {
+  it('clears closed contexts, blocks hidden scans and ignores late queries after resuming', async () => {
     let resolve!: (value: VehicleLoads) => void;
     const query = vi.spyOn(api, 'getLoads').mockImplementationOnce(() => new Promise(done => { resolve = done; })).mockResolvedValue(snapshot());
-    const flow = useVehicleUnloading(); const work = flow.scan('CAR-1'); flow.pause(); await flow.scan('CAR-1'); expect(query).toHaveBeenCalledOnce();
-    flow.resume(); await flow.scan('CAR-1'); const late = snapshot(); late.vehicle.version = 99; resolve(late); await work;
+    let flow = useVehicleUnloading(); const work = flow.scan('CAR-1'); flow.dispose(); await flow.scan('CAR-1'); expect(query).toHaveBeenCalledOnce();
+    flow = useVehicleUnloading(); flow.resume(); await flow.scan('CAR-1'); const late = snapshot(); late.vehicle.version = 99; resolve(late); await work;
     expect(flow.vehicle.value).toEqual(snapshot()); expect(flow.notice.value).toBeNull();
-    flow.pause(); expect(flow.vehicle.value).toBeNull(); expect(flow.selected.value).toEqual([]);
+    flow.dispose(); expect(flow.vehicle.value).toBeNull(); expect(flow.selected.value).toEqual([]);
   });
-  it('ignores late unload success after the page is hidden', async () => {
+  it('ignores late unload success after the page is closed', async () => {
     const flow = await ready(); flow.requestUnload('all'); let resolve!: (value: Receipt) => void;
     const all = vi.spyOn(api, 'unloadAll').mockImplementation(() => new Promise(done => { resolve = done; }));
-    const work = flow.submit(); flow.pause(); resolve(receipt(all.mock.calls[0][2]!, 2)); await work;
+    const work = flow.submit(); flow.dispose(); resolve(receipt(all.mock.calls[0][2]!, 2)); await work;
     expect(flow.vehicle.value).toBeNull(); expect(flow.confirmation.value).toBeNull(); expect(flow.notice.value).toBeNull();
   });
-  it('renders actual state without inventing content, scrolls only loaded lists and resets on hide', async () => {
+  it('renders actual state without inventing content, scrolls only loaded lists and retains rows on wake', async () => {
     vi.spyOn(api, 'getLoads').mockResolvedValue(snapshot());
     const wrapper = mount(UnloadingPage, { global: { stubs: {
       'scroll-view': { name: 'ScrollView', props: ['scrollY'], template: '<div><slot /></div>' },
@@ -204,10 +204,11 @@ describe('vehicle unloading 2026-10-12.1', () => {
       expect(wrapper.text()).toContain('实际内容 已确认非空'); expect(scroll().props('scrollY')).toBe(true);
       wrapper.getComponent(ScanInput).vm.$emit('scan', 'BOX-2'); await vi.dynamicImportSettled();
       expect(wrapper.get('.list-heading').text()).toContain('已选 1 / 2');
-      hooks.hide.forEach(hide => hide()); await wrapper.vm.$nextTick();
-      expect(wrapper.findAll('.binding-row')).toEqual([]); expect(scroll().props('scrollY')).toBe(false);
+      hooks.hide.forEach(hide => hide()); hooks.show.forEach(show => show()); await wrapper.vm.$nextTick();
+      expect(wrapper.findAll('.binding-row')).toHaveLength(2); expect(wrapper.get('.list-heading').text()).toContain('已选 1 / 2');
+      await wrapper.findAll('.footer button')[0].trigger('tap');
       const value = snapshot(); value.loads = [value.loads[2]]; value.loadedBoxCount = value.totalMaterialQuantity = 0;
-      vi.mocked(api.getLoads).mockResolvedValue(value); hooks.show.forEach(show => show());
+      vi.mocked(api.getLoads).mockResolvedValue(value);
       wrapper.getComponent(ScanInput).vm.$emit('scan', 'CAR-1'); await vi.dynamicImportSettled();
       expect(wrapper.text()).toContain('暂无已装载箱子'); expect(scroll().props('scrollY')).toBe(false);
       expect(wrapper.get('.footer .danger').attributes('disabled')).toBeDefined(); expect(wrapper.get('.footer .primary').attributes('disabled')).toBeDefined();

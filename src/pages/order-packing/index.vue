@@ -1,21 +1,21 @@
 <script setup lang="ts">
 import OperationNotice from '../../components/OperationNotice.vue';
-import { onUnmounted, ref, watch } from 'vue';
-import { onHide, onShow } from '@dcloudio/uni-app';
+import { ref } from 'vue';
 import ScanInput from '../../components/ScanInput.vue';
+import { useScanPageLifecycle } from '../../composables/useScanPageLifecycle';
 import { useKeyboardScanner } from '../../composables/useKeyboardScanner';
 import { usePdaScanner } from '../../composables/usePdaScanner';
 import { useOrderPacking } from '../../composables/useOrderPacking';
 
+const flow = useOrderPacking();
 const { box, review, representative, order, quantity, mixed, busy, disabled, notice, canSubmit,
-  notify, clear, pause, resume, scan, unbindAll, submit, cancelMixed, continueMixed } = useOrderPacking();
+  notify, clear, scan, unbindAll, submit, cancelMixed, continueMixed } = flow;
 const input = ref('');
 const contentStateName = { UNKNOWN: '未确认', EMPTY: '已确认空载', LOADED: '已确认非空' };
-let active = false;
-let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+const isActive = useScanPageLifecycle(flow, input);
 
 async function handleScan(value: string) {
-  if (!active || disabled.value) return;
+  if (!isActive() || disabled.value) return;
   input.value = '';
   await scan(value);
 }
@@ -30,24 +30,6 @@ function clearPage() {
 }
 function declineUnbind() { if (!busy.value) { clear(); input.value = ''; resetKeyboard(); } }
 function goBack() { if (!busy.value) uni.navigateBack(); }
-onShow(() => {
-  active = true;
-  resume();
-});
-onHide(() => {
-  active = false;
-  pause(); input.value = '';
-  resetKeyboard();
-});
-watch(notice, (value) => {
-  clearTimeout(noticeTimer);
-  if (value) noticeTimer = setTimeout(() => { notice.value = null; }, value.error ? 6500 : 2500);
-});
-onUnmounted(() => {
-  active = false;
-  clearTimeout(noticeTimer);
-  pause();
-});
 </script>
 
 <template>

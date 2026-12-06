@@ -81,6 +81,7 @@ describe('vehicle loading 2026-10-12.1', () => {
     const load = vi.spyOn(api, 'load').mockRejectedValueOnce(new ApiRequestError('响应未知', 503))
       .mockRejectedValueOnce(new ApiRequestError('业务拒绝', 400)).mockImplementationOnce(async (_items, id) => receipt(id!));
     await flow.submit(); expect(load).toHaveBeenCalledOnce(); expect(flow.canSubmit.value).toBe(true);
+    flow.pause(); await flow.submit(); flow.resume(); expect(load).toHaveBeenCalledOnce();
     await flow.submit(); expect(load.mock.calls[1]).toEqual(load.mock.calls[0]); await flow.submit();
     expect(load.mock.calls[2][1]).not.toBe(load.mock.calls[1][1]); expect(flow.pairs.value).toEqual([]);
   });
@@ -112,23 +113,23 @@ describe('vehicle loading 2026-10-12.1', () => {
     flow.pairs.value = Array.from({ length: 1001 }, (_, index) => ({ slot: { ...sample.slot, slotCode: `S-${index}` }, box: box(`B-${index}`) }));
     expect(flow.canSubmit.value).toBe(false); await flow.submit(); expect(load).toHaveBeenCalledOnce();
   });
-  it('ignores late slot/box queries on hide and resumes at the initial scan stage', async () => {
+  it('ignores late slot/box queries on exit and resumes at the initial scan stage', async () => {
     let resolveSlot!: (value: VehicleSlot) => void;
     const getSlot = vi.spyOn(api, 'getSlot').mockImplementationOnce(() => new Promise(done => { resolveSlot = done; })).mockResolvedValue(slot());
-    const flow = useVehicleLoading(); const work = flow.scan('SLOT-1'); flow.pause(); resolveSlot(slot()); await work;
-    expect(flow.pairs.value).toEqual([]); await flow.scan('SLOT-1'); expect(getSlot).toHaveBeenCalledOnce(); flow.resume(); await flow.scan('SLOT-1');
+    let flow = useVehicleLoading(); const work = flow.scan('SLOT-1'); flow.dispose(); resolveSlot(slot()); await work;
+    expect(flow.pairs.value).toEqual([]); await flow.scan('SLOT-1'); expect(getSlot).toHaveBeenCalledOnce(); flow = useVehicleLoading(); flow.resume(); await flow.scan('SLOT-1');
     let resolveBox!: (value: LoadingBox) => void; vi.spyOn(api, 'getBox').mockImplementation(() => new Promise(done => { resolveBox = done; }));
-    const scanning = flow.scan('BOX-1'); flow.pause(); resolveBox(box()); await scanning;
+    const scanning = flow.scan('BOX-1'); flow.dispose(); resolveBox(box()); await scanning;
     expect(flow.pairs.value).toEqual([]); expect(flow.notice.value).toBeNull();
   });
-  it('prevents duplicate loads/edits and ignores late success after hiding', async () => {
+  it('prevents duplicate loads/edits and ignores late success after leaving', async () => {
     const flow = await ready(); let resolve!: (value: Receipt) => void;
     const load = vi.spyOn(api, 'load').mockImplementation(() => new Promise(done => { resolve = done; }));
     const work = flow.submit(); await flow.submit(); flow.remove('SLOT-1'); await flow.scan('SLOT-2');
-    expect(load).toHaveBeenCalledOnce(); expect(flow.pairs.value).toHaveLength(1); flow.pause();
+    expect(load).toHaveBeenCalledOnce(); expect(flow.pairs.value).toHaveLength(1); flow.dispose();
     resolve(receipt(load.mock.calls[0][1]!)); await work; expect(flow.pairs.value).toEqual([]); expect(flow.notice.value).toBeNull();
   });
-  it('renders a uniform pending/complete card with actual state, handles deletion, and clears on hide', async () => {
+  it('renders a uniform pending/complete card with actual state, handles deletion, and finishes the pending pair after wake', async () => {
     vi.spyOn(api, 'getSlot').mockResolvedValue(slot()); vi.spyOn(api, 'getBox').mockResolvedValue(box());
     const wrapper = mount(LoadingPage, { global: { stubs: { 'scroll-view': { props: ['scrollY'], template: '<div><slot /></div>' } } } });
     try {
@@ -138,7 +139,10 @@ describe('vehicle loading 2026-10-12.1', () => {
       expect(wrapper.findAll('.pair-list .info')).toHaveLength(4); expect(wrapper.text()).toContain('已确认非空'); expect(wrapper.text()).toContain('已完成 1 对');
       await wrapper.get('.delete').trigger('tap'); expect(wrapper.find('.pair-list').exists()).toBe(false);
       wrapper.getComponent(ScanInput).vm.$emit('scan', 'SLOT-1'); await vi.dynamicImportSettled();
-      hooks.hide.forEach(hide => hide()); await wrapper.vm.$nextTick(); expect(wrapper.find('.pair-list').exists()).toBe(false);
+      hooks.hide.forEach(hide => hide()); hooks.show.forEach(show => show()); await wrapper.vm.$nextTick();
+      expect(wrapper.get('.pair-list').text()).toContain('待扫描箱子');
+      window.dispatchEvent(new CustomEvent('pda-scan', { detail: { value: 'BOX-1' } })); await vi.dynamicImportSettled();
+      expect(wrapper.text()).toContain('已完成 1 对'); expect(api.getSlot).toHaveBeenCalledTimes(2);
     } finally { wrapper.unmount(); }
   });
 });

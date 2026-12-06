@@ -28,15 +28,20 @@ export function useShipping() {
   function notify(text: string, error = false) { notice.value = { text, error }; }
   function resetView() { generation++; object.value = null; detail.value = null; shipped.value = null; busy.value = false; notice.value = null; }
   function clear() { if (!pending.value && !storageError.value && !writing.value) resetView(); }
-  function pause() { active = false; resetView(); }
-  function resume() { active = true; if (!writing.value) saved.restore(); }
+  function pause() { active = false; }
+  function dispose() { active = false; resetView(); }
+  function resume() {
+    active = true;
+    if (!saved.sameScope()) resetView();
+    if (!writing.value) saved.restore();
+  }
   async function run(action: (current: () => boolean) => Promise<void>) {
     if (busy.value || !active || !saved.sameScope()) return;
     const id = generation;
     busy.value = true;
     notice.value = null;
-    try { await action(() => active && id === generation && saved.sameScope()); }
-    catch (error) { if (active && id === generation && saved.sameScope()) notify(error instanceof Error ? error.message : '请求失败，请重试', true); }
+    try { await action(() => id === generation && saved.sameScope()); }
+    catch (error) { if (id === generation && saved.sameScope()) notify(error instanceof Error ? error.message : '请求失败，请重试', true); }
     finally { if (id === generation) busy.value = false; }
   }
   function text(value: unknown, max = 128) { return typeof value === 'string' && !!value.trim() && value.length <= max; }
@@ -97,7 +102,7 @@ export function useShipping() {
       detail.value = result;
     });
   }
-  function closeMaterials() { if (!busy.value) detail.value = null; }
+  function closeMaterials() { if (active && !busy.value) detail.value = null; }
   async function submit() {
     if (!active || !canSubmit.value || !saved.sameScope()) return;
     const replay = !!pending.value;
@@ -128,5 +133,5 @@ export function useShipping() {
     });
   }
   function dismissLogistics() { if (active && !busy.value) shipped.value = null; }
-  return { pending, storageError, shipped, dismissLogistics, object, materials, detail, busy, disabled, canSubmit, notice, notify, clear, pause, resume, scan, openMaterials, closeMaterials, submit };
+  return { pending, storageError, shipped, dismissLogistics, object, materials, detail, busy, disabled, canSubmit, notice, notify, clear, pause, resume, dispose, scan, openMaterials, closeMaterials, submit };
 }

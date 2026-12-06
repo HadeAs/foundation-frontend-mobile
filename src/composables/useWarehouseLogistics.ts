@@ -42,19 +42,20 @@ export function useWarehouseLogistics() {
   let generation = 0;
   let active = true;
   let attempt: WarehouseLogisticsRequest | null = null;
-  function notify(message: string, error = false) { if (active) notice.value = { text: message, error }; }
+  function notify(message: string, error = false) { notice.value = { text: message, error }; }
   function clear() {
     generation++; options.value = null; scanCode.value = ''; scanType.value = 'VEHICLE'; destination.value = null;
     detail.value = null; choosing.value = false; busy.value = false; notice.value = null; attempt = null;
   }
-  function pause() { active = false; clear(); }
+  function pause() { active = false; }
+  function dispose() { active = false; clear(); }
   function resume() { active = true; }
   async function run(action: (current: () => boolean) => Promise<void>) {
     if (busy.value || !active) return;
     const id = generation;
     busy.value = true; notice.value = null;
-    try { await action(() => active && id === generation); }
-    catch (cause) { if (active && id === generation) notify(cause instanceof Error ? cause.message : '请求失败，请重试', true); }
+    try { await action(() => id === generation); }
+    catch (cause) { if (id === generation) notify(cause instanceof Error ? cause.message : '请求失败，请重试', true); }
     finally { if (id === generation) busy.value = false; }
   }
   async function scan(raw: string) {
@@ -145,5 +146,5 @@ export function useWarehouseLogistics() {
     });
   }
   return { options, scanCode, scanType, destination, candidates, detail, choosing, busy, disabled, canSubmit, notice,
-    notify, clear, pause, resume, scan, openChoice, closeChoice, choose, openMaterials, closeMaterials, submit };
+    notify, clear, pause, resume, dispose, scan, openChoice, closeChoice, choose, openMaterials, closeMaterials, submit };
 }

@@ -26,15 +26,16 @@ export function useVehicleLoading() {
   let attempt: { items: LoadPair[]; id: string; fingerprint: string } | null = null;
   function notify(text: string, error = false) { notice.value = { text, error }; }
   function clear() { generation++; pairs.value = []; busy.value = false; notice.value = null; attempt = null; }
-  function pause() { active = false; clear(); }
+  function pause() { active = false; }
+  function dispose() { active = false; clear(); }
   function resume() { active = true; }
   async function run(action: (current: () => boolean) => Promise<void>) {
     if (busy.value || !active) return;
     const id = generation;
     busy.value = true;
     notice.value = null;
-    try { await action(() => active && id === generation); }
-    catch (error) { if (active && id === generation) notify(error instanceof Error ? error.message : '请求失败，请重试', true); }
+    try { await action(() => id === generation); }
+    catch (error) { if (id === generation) notify(error instanceof Error ? error.message : '请求失败，请重试', true); }
     finally { if (id === generation) busy.value = false; }
   }
   async function scan(raw: string) {
@@ -94,5 +95,5 @@ export function useVehicleLoading() {
       notify('装载成功');
     });
   }
-  return { pairs, pending, completeCount, canSubmit, busy, notice, notify, clear, pause, resume, scan, remove, submit };
+  return { pairs, pending, completeCount, canSubmit, busy, notice, notify, clear, pause, resume, dispose, scan, remove, submit };
 }

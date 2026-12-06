@@ -45,15 +45,24 @@ export function useWarehouseApplication() {
   function notify(text: string, error = false) { notice.value = { text, error }; }
   function resetView() { generation++; saved.select(null); object.value = null; detail.value = null; busy.value = false; notice.value = null; }
   function clear() { if (!storageError.value && !writing.value) resetView(); }
-  function pause() { active = false; resetView(); }
-  function resume() { active = true; if (!writing.value) saved.restore(object.value?.object); }
+  function pause() { active = false; }
+  function dispose() { active = false; resetView(); }
+  function resume() {
+    active = true;
+    if (!saved.sameScope()) resetView();
+    if (!writing.value) {
+      // Keep the current box (or the cleared page) when waking. A storage repair can recover the latest entry.
+      const target = object.value?.object ?? pending.value?.input.object;
+      saved.restore(target ?? (storageError.value ? undefined : null));
+    }
+  }
   async function run(action: (current: () => boolean) => Promise<void>) {
     if (busy.value || !active || !saved.sameScope()) return;
     const id = generation;
     busy.value = true;
     notice.value = null;
-    try { await action(() => active && id === generation && saved.sameScope()); }
-    catch (error) { if (active && id === generation && saved.sameScope()) notify(error instanceof Error ? error.message : '请求失败，请重试', true); }
+    try { await action(() => id === generation && saved.sameScope()); }
+    catch (error) { if (id === generation && saved.sameScope()) notify(error instanceof Error ? error.message : '请求失败，请重试', true); }
     finally { if (id === generation) busy.value = false; }
   }
   function text(value: unknown, max = 128): value is string { return typeof value === 'string' && !!value.trim() && value.length <= max; }
@@ -110,7 +119,7 @@ export function useWarehouseApplication() {
       detail.value = result;
     });
   }
-  function closeMaterials() { if (!busy.value) detail.value = null; }
+  function closeMaterials() { if (active && !busy.value) detail.value = null; }
   async function submit() {
     if (!canSubmit.value || !active || !saved.sameScope()) return;
     const replay = !!pending.value;
@@ -147,5 +156,5 @@ export function useWarehouseApplication() {
       finally { writing.value = false; }
     });
   }
-  return { pending, storageError, object, orders, detail, busy, writing, disabled, canSubmit, notice, notify, clear, pause, resume, scan, openMaterials, closeMaterials, submit };
+  return { pending, storageError, object, orders, detail, busy, writing, disabled, canSubmit, notice, notify, clear, pause, resume, dispose, scan, openMaterials, closeMaterials, submit };
 }

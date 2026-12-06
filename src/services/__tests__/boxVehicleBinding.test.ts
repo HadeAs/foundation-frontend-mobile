@@ -129,15 +129,15 @@ describe('box vehicle direct binding', () => {
   it('invalidates late queries and mutation replies after clearing or leaving', async () => {
     let resolve!: (value: DirectVehicleBindings) => void;
     vi.spyOn(api, 'getVehicle').mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
-    const flow = useBoxVehicleBinding(); const query = flow.scan('CAR-1'); flow.clear(); resolve(vehicle()); await query;
+    let flow = useBoxVehicleBinding(); const query = flow.scan('CAR-1'); flow.clear(); resolve(vehicle()); await query;
     expect(flow.vehicle.value).toBeNull(); expect(flow.notice.value).toBeNull();
     vi.mocked(api.getVehicle).mockResolvedValue(vehicle()); await flow.scan('CAR-1');
     vi.spyOn(api, 'getBox').mockResolvedValue(candidate()); await flow.scan('BOX-NEW');
     let finish!: (value: DirectBindingReceipt) => void;
     const bind = vi.spyOn(api, 'bind').mockImplementationOnce(() => new Promise((done) => { finish = done; }));
     const submit = flow.submit(); await flow.submit(); await flow.scan('BOX-OTHER'); expect(bind).toHaveBeenCalledOnce();
-    flow.pause(); finish(receipt(bind.mock.calls[0][0].requestId)); await submit;
-    expect(flow.vehicle.value).toBeNull(); expect(flow.notice.value).toBeNull(); flow.resume(); expect(flow.canSubmit.value).toBe(false);
+    flow.dispose(); finish(receipt(bind.mock.calls[0][0].requestId)); await submit;
+    expect(flow.vehicle.value).toBeNull(); expect(flow.notice.value).toBeNull(); flow = useBoxVehicleBinding(); flow.resume(); expect(flow.canSubmit.value).toBe(false);
   });
   it('enforces batch size without truncating existing bound rows', async () => {
     const flow = await ready(); const item = candidate();

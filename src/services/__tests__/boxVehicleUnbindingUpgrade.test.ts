@@ -78,14 +78,14 @@ describe('box vehicle unbinding 2026-10-12.1', () => {
   it('ignores hidden invalid scans and stale queries after resuming', async () => {
     let resolve!: (value: DirectVehicleBindings) => void;
     const query = vi.spyOn(api, 'getVehicle').mockImplementationOnce(() => new Promise(done => { resolve = done; })).mockResolvedValue(vehicle());
-    const flow = useBoxVehicleUnbinding(); const work = flow.scan('CAR-1'); flow.pause(); await flow.scan(''); await flow.scan('CAR-1');
-    expect(query).toHaveBeenCalledOnce(); expect(flow.notice.value).toBeNull(); flow.resume(); await flow.scan('CAR-1');
+    let flow = useBoxVehicleUnbinding(); const work = flow.scan('CAR-1'); flow.dispose(); await flow.scan(''); await flow.scan('CAR-1');
+    expect(query).toHaveBeenCalledOnce(); expect(flow.notice.value).toBeNull(); flow = useBoxVehicleUnbinding(); flow.resume(); await flow.scan('CAR-1');
     const late = vehicle(); late.vehicle.version = 99; resolve(late); await work; expect(flow.vehicle.value?.vehicle.version).toBe(7);
   });
-  it.each(['all', 'selected'] as const)('ignores late %s failure after hiding and loading a new page context', async mode => {
-    const flow = await ready(); flow.cancel(); flow.requestUnbind(mode); let reject!: (error: Error) => void;
+  it.each(['all', 'selected'] as const)('ignores late %s failure after leaving and loading a new page context', async mode => {
+    let flow = await ready(); flow.cancel(); flow.requestUnbind(mode); let reject!: (error: Error) => void;
     vi.spyOn(api, mode === 'all' ? 'unbindAll' : 'unbindSelected').mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
-    const work = flow.submit(); flow.pause(); flow.resume(); await flow.scan('CAR-1'); reject(new ApiRequestError('旧请求失败', 400)); await work;
+    const work = flow.submit(); flow.dispose(); flow = useBoxVehicleUnbinding(); flow.resume(); await flow.scan('CAR-1'); reject(new ApiRequestError('旧请求失败', 400)); await work;
     expect(flow.vehicle.value?.bindingCount).toBe(3); expect(flow.confirmation.value).toBeNull(); expect(flow.selected.value).toEqual([]); expect(flow.notice.value).toBeNull();
   });
   it('renders only direct box summaries, disables empty scrolling and preserves selected state when cancelling', async () => {
@@ -102,8 +102,10 @@ describe('box vehicle unbinding 2026-10-12.1', () => {
       await wrapper.get('.checkbox-group').trigger('change'); await wrapper.get('.footer .primary').trigger('tap');
       expect(wrapper.getComponent(ScanInput).props('disabled')).toBe(true); await wrapper.get('.modal-actions button').trigger('tap');
       expect(wrapper.get('.list-heading').text()).toContain('已选 1 / 3');
-      hooks.hide.forEach(hide => hide()); await wrapper.vm.$nextTick(); expect(wrapper.findAll('.binding-row')).toEqual([]); expect(scroll().props('scrollY')).toBe(false);
-      const empty = vehicle(); empty.bindings = []; empty.bindingCount = 0; vi.mocked(api.getVehicle).mockResolvedValue(empty); hooks.show.forEach(show => show());
+      hooks.hide.forEach(hide => hide()); hooks.show.forEach(show => show()); await wrapper.vm.$nextTick();
+      expect(wrapper.findAll('.binding-row')).toHaveLength(3); expect(wrapper.get('.list-heading').text()).toContain('已选 1 / 3');
+      await wrapper.findAll('.footer button')[0].trigger('tap');
+      const empty = vehicle(); empty.bindings = []; empty.bindingCount = 0; vi.mocked(api.getVehicle).mockResolvedValue(empty);
       wrapper.getComponent(ScanInput).vm.$emit('scan', 'CAR-1'); await vi.dynamicImportSettled();
       expect(scroll().props('scrollY')).toBe(false); expect(wrapper.get('.footer .danger').attributes('disabled')).toBeDefined(); expect(wrapper.get('.footer .primary').attributes('disabled')).toBeDefined();
     } finally { wrapper.unmount(); }

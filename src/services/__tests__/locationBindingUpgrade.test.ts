@@ -217,21 +217,44 @@ describe('location binding 2026-10-12.1', () => {
     expect(flow.notice.value?.text).toContain('绑定关系已变化'); expect(api.unbind).not.toHaveBeenCalled();
     flow.clear(); await flow.scan('LOC-1'); expect(flow.location.value).toEqual(changed);
   });
-  it('does not repopulate the page from late cancellation results after hiding and preserves the original pending request', async () => {
-    const flow = await ready(); let resolve!: (value: CancellationResult) => void;
+  it('keeps the same cancellation record when the screen wakes before the response', async () => {
+    const flow = await ready();
+    let finish!: (value: CancellationResult) => void;
+    const cancel = vi.mocked(cancellationApi.cancel).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    flow.requestUnbind(); const work = flow.submit();
+    const id = cancel.mock.calls[0][1].requestId;
+    flow.pause(); flow.resume(); await flow.submit(); finish(cancellation(id)); await work;
+    expect(cancel).toHaveBeenCalledOnce(); expect(flow.cancellationRecords.value[0].status).toBe('ACCEPTED');
+    expect(storage.get(storageKey)).toMatchObject([{ status: 'ACCEPTED', input: { requestId: id } }]);
+  });
+  it('retains a confirmed cancellation receipt across wake and awaits verification before unbinding', async () => {
+    const flow = await ready(blocked([task(), task(2)]));
+    let finish!: (value: CancellationResult) => void;
+    vi.mocked(cancellationApi.cancel).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    flow.requestUnbind(); flow.pause(); flow.resume();
+    expect(flow.confirmingTasks.value).toBe(true); expect(cancellationApi.cancel).not.toHaveBeenCalled();
+    const submitting = flow.submit();
+    const id = vi.mocked(cancellationApi.cancel).mock.calls[0][1].requestId;
+    flow.pause(); finish(cancellation(id)); await submitting; flow.resume();
+    expect(flow.location.value?.location.locationCode).toBe('LOC-1');
+    expect(flow.cancellationRecords.value[0]).toMatchObject({ status: 'ACCEPTED', input: { requestId: id } });
+    expect(cancellationApi.cancel).toHaveBeenCalledOnce(); expect(api.unbind).not.toHaveBeenCalled();
+  });
+  it('does not repopulate the page from late cancellation results after leaving and preserves the original pending request', async () => {
+    let flow = await ready(); let resolve!: (value: CancellationResult) => void;
     vi.mocked(cancellationApi.cancel).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
     flow.requestUnbind(); const work = flow.submit(); const input = vi.mocked(cancellationApi.cancel).mock.calls[0][1];
-    flow.pause(); await flow.scan(''); flow.resume(); await flow.scan('LOC-1'); resolve(cancellation(input.requestId, 'CANCELLED')); await work;
+    flow.dispose(); await flow.scan(''); flow = useLocationBinding(); flow.resume(); await flow.scan('LOC-1'); resolve(cancellation(input.requestId, 'CANCELLED')); await work;
     expect(flow.location.value?.version).toBe(2); expect(flow.cancellationRecords.value[0].status).toBe('UNKNOWN');
     expect(flow.confirmation.value).toBe(false); expect(api.unbind).not.toHaveBeenCalled();
     await flow.verifyAndRefresh(); expect(cancellationApi.result).toHaveBeenCalledWith(task().taskId, input.requestId);
   });
   it('drops late refresh responses and prevents concurrent scan, cancellation and verification writes', async () => {
-    const flow = await ready(snapshot()); let resolve!: (value: LocationContainers) => void;
+    let flow = await ready(snapshot()); let resolve!: (value: LocationContainers) => void;
     vi.mocked(api.getLocation).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
     const work = flow.verifyAndRefresh(); flow.requestUnbind(); await flow.submit(); await flow.scan('LOC-2'); await flow.verifyAndRefresh();
     expect(api.getLocation).toHaveBeenCalledTimes(2); expect(api.unbind).not.toHaveBeenCalled();
-    flow.pause(); flow.resume(); await flow.scan('LOC-1'); resolve(snapshot({ version: 99 })); await work;
+    flow.dispose(); flow = useLocationBinding(); flow.resume(); await flow.scan('LOC-1'); resolve(snapshot({ version: 99 })); await work;
     expect(flow.location.value?.version).toBe(2); expect(flow.notice.value).toBeNull();
   });
   const invalidLocations: [string, (value: LocationContainers) => void][] = [

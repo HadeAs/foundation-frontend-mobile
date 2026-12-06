@@ -137,18 +137,18 @@ describe('box vehicle direct unbinding', () => {
     const unbind = vi.spyOn(api, 'unbindAll').mockImplementation(async (input) => receipt(input.requestId));
     await flow.submit(); expect(unbind.mock.calls[0][0]).not.toHaveProperty('items'); expect(flow.vehicle.value).toBeNull();
   });
-  it('locks duplicate requests and invalidates late query/mutation replies on reset or hide', async () => {
+  it('locks duplicate requests and invalidates late query/mutation replies on reset or exit', async () => {
     let resolve!: (value: DirectVehicleBindings) => void;
     const query = vi.spyOn(api, 'getVehicle').mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
-    const flow = useBoxVehicleUnbinding(); const work = flow.scan('CAR-1'); await flow.scan('CAR-1'); expect(query).toHaveBeenCalledOnce();
+    let flow = useBoxVehicleUnbinding(); const work = flow.scan('CAR-1'); await flow.scan('CAR-1'); expect(query).toHaveBeenCalledOnce();
     flow.clear(); resolve(vehicle()); await work; expect(flow.vehicle.value).toBeNull(); expect(flow.notice.value).toBeNull();
     query.mockResolvedValue(vehicle()); await flow.scan('CAR-1'); await flow.scan('BOX-0'); flow.requestUnbind('selected');
     let finish!: (value: DirectBindingReceipt) => void;
     const unbind = vi.spyOn(api, 'unbindSelected').mockImplementation(() => new Promise((done) => { finish = done; }));
     const submit = flow.submit(); await flow.submit(); flow.cancel(); expect(flow.confirmation.value).toBe('selected'); expect(unbind).toHaveBeenCalledOnce();
-    flow.pause(); finish(receipt(unbind.mock.calls[0][0].requestId, [1, 2])); await submit;
+    flow.dispose(); finish(receipt(unbind.mock.calls[0][0].requestId, [1, 2])); await submit;
     expect(flow.vehicle.value).toBeNull(); expect(flow.notice.value).toBeNull(); await flow.scan('CAR-1'); expect(query).toHaveBeenCalledTimes(2);
-    flow.resume(); await flow.scan('CAR-1'); expect(flow.selected.value).toEqual([]);
+    flow = useBoxVehicleUnbinding(); flow.resume(); await flow.scan('CAR-1'); expect(flow.selected.value).toEqual([]);
   });
   it('opens the menu and renders checkboxes, count, confirmation, disabled state and clear without extra controls', async () => {
     const stubs = { 'scroll-view': { template: '<div><slot /></div>' }, checkbox: { template: '<span class="checkbox-stub" />' },
@@ -181,8 +181,8 @@ describe('box vehicle direct unbinding', () => {
       expect(wrapper.find('.vehicle-card').exists()).toBe(false); expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
       wrapper.getComponent(ScanInput).vm.$emit('scan', 'CAR-1'); await vi.dynamicImportSettled();
       await wrapper.findAll('.footer button')[0].trigger('tap'); expect(wrapper.findAll('.checkbox-stub')).toHaveLength(0);
-      wrapper.getComponent(ScanInput).vm.$emit('scan', 'CAR-1'); await vi.dynamicImportSettled(); hooks.hide.forEach((hide) => hide()); await wrapper.vm.$nextTick();
-      expect(wrapper.find('.vehicle-card').exists()).toBe(false);
+      wrapper.getComponent(ScanInput).vm.$emit('scan', 'CAR-1'); await vi.dynamicImportSettled(); hooks.hide.forEach(hide => hide()); hooks.show.forEach(show => show()); await wrapper.vm.$nextTick();
+      expect(wrapper.get('.vehicle-card').text()).toContain('CAR-1');
     } finally { wrapper.unmount(); }
   });
 });

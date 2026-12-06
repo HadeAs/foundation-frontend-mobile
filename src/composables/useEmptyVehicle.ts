@@ -17,9 +17,10 @@ export function useEmptyVehicle() {
   let generation = 0;
   let active = true;
   let attempt: CallEmptyVehicleRequest | null = null;
-  function notify(text: string, error = false) { if (active) notice.value = { text, error }; }
+  function notify(text: string, error = false) { notice.value = { text, error }; }
   function clear() { generation++; options.value = null; origin.value = null; choosing.value = false; replacement.value = ''; busy.value = false; notice.value = null; attempt = null; }
-  function pause() { active = false; clear(); }
+  function pause() { active = false; }
+  function dispose() { active = false; clear(); }
   function resume() { active = true; }
   const validText = (v: unknown): v is string => typeof v === 'string' && !!v.trim() && v.length <= 128;
   const optionalText = (v: unknown) => v === undefined || validText(v);
@@ -38,8 +39,8 @@ export function useEmptyVehicle() {
     if (busy.value || !active) return;
     const id = generation;
     busy.value = true; notice.value = null;
-    try { await action(() => active && id === generation); }
-    catch (error) { if (active && id === generation) notify(error instanceof Error ? error.message : '请求失败，请重试', true); }
+    try { await action(() => id === generation); }
+    catch (error) { if (id === generation) notify(error instanceof Error ? error.message : '请求失败，请重试', true); }
     finally { if (id === generation) busy.value = false; }
   }
   async function load(code: string) {
@@ -110,6 +111,6 @@ export function useEmptyVehicle() {
       clear(); notify('呼叫成功');
     });
   }
-  return { options, origin, candidates, choosing, replacement, busy, disabled, canSubmit, notice, notify, clear, pause, resume, scan,
+  return { options, origin, candidates, choosing, replacement, busy, disabled, canSubmit, notice, notify, clear, pause, resume, dispose, scan,
     cancelReplacement, confirmReplacement, openChoice, closeChoice, choose, submit };
 }

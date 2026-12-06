@@ -251,11 +251,11 @@ describe('manual material call Mock workflow', () => {
     expect(flow.notice.value).toBeNull(); expect(flow.busy.value).toBe(false);
   });
   it('does not refresh an invalidated submission context', async () => {
-    const flow = await ready('MO-SUBMIT-FAIL'); flow.toggle(flow.boxes.value[0].boxCode);
+    let flow = await ready('MO-SUBMIT-FAIL'); flow.toggle(flow.boxes.value[0].boxCode);
     const query = vi.spyOn(api, 'getBoxes');
-    const pending = flow.submit(); flow.pause(); await finish(pending);
+    const pending = flow.submit(); flow.dispose(); await finish(pending);
     expect(query).not.toHaveBeenCalled(); expect(flow.location.value).toBeNull(); expect(flow.notice.value).toBeNull();
-    await flow.resume(); await finish(flow.scan('KW-MATERIAL-CALL')); flow.order.value = 'MO-SUBMIT-FAIL'; await finish(flow.query());
+    flow = useMaterialCall(); flow.resume(); await finish(flow.scan('KW-MATERIAL-CALL')); flow.order.value = 'MO-SUBMIT-FAIL'; await finish(flow.query());
     flow.toggle(flow.boxes.value[0].boxCode); query.mockClear();
     const displayed = flow.result.value;
     const changedOrder = flow.submit(); flow.order.value = 'MO-LONG'; await finish(changedOrder);
@@ -322,7 +322,7 @@ describe('manual material call Mock workflow', () => {
     const pendingQuery = flow.query(); flow.clear(); await finish(pendingQuery); expect(flow.result.value).toBeNull();
     await finish(flow.scan('KW-MATERIAL-CALL')); flow.order.value = 'MO-20261009-001'; await finish(flow.query());
     flow.toggle(flow.boxes.value[0].boxCode);
-    const pendingSubmit = flow.submit(); flow.pause(); await finish(pendingSubmit);
+    const pendingSubmit = flow.submit(); flow.dispose(); await finish(pendingSubmit);
     expect(flow.location.value).toBeNull(); expect(flow.notice.value).toBeNull(); expect(flow.busy.value).toBe(false);
   });
   it('ignores responses for a changed order', async () => {
@@ -575,7 +575,8 @@ describe('manual material call Mock workflow', () => {
       await confirm().trigger('tap'); await vi.advanceTimersByTimeAsync(200);
       expect(wrapper.find('.location-card').exists()).toBe(false); expect(wrapper.text()).toContain('叫料成功');
       wrapper.getComponent(ScanInput).vm.$emit('scan', 'KW-MATERIAL-CALL'); hooks.hide.forEach((hide) => hide());
-      await vi.advanceTimersByTimeAsync(200); expect(wrapper.find('.location-card').exists()).toBe(false);
+      await vi.advanceTimersByTimeAsync(200); hooks.show.forEach(show => show()); await wrapper.vm.$nextTick();
+      expect(wrapper.get('.location-card').text()).toContain('KW-MATERIAL-CALL');
     } finally { wrapper.unmount(); }
   });
 });

@@ -379,21 +379,32 @@ describe('receiving 2026-10-12.1', () => {
     expect(flow.detail.value?.box.version).toBe(99); expect(confirm).not.toHaveBeenCalled();
     flow.closeMaterials(); await flow.submit(); expect(confirm.mock.lastCall?.[0].version).toBe(7);
   });
-  it('drops late known-scope responses on hide and starts the next view without old notes', async () => {
+  it('drops late known-scope responses on exit and starts the next view without old notes', async () => {
     const value = snapshot(); let resolve!: (data: ReceivingResult) => void;
     const query = vi.spyOn(api, 'query').mockResolvedValueOnce(value).mockResolvedValueOnce(noTask(value))
       .mockReturnValueOnce(new Promise(done => { resolve = done; })).mockResolvedValueOnce(value);
-    const confirm = vi.spyOn(api, 'confirm'); const flow = useReceiving(); await flow.scan('BOX-1'); flow.remark.value = '旧备注';
+    const confirm = vi.spyOn(api, 'confirm'); let flow = useReceiving(); await flow.scan('BOX-1'); flow.remark.value = '旧备注';
     const pending = flow.scan('BOX-1'); await Promise.resolve(); expect(query).toHaveBeenCalledTimes(3);
-    flow.pause(); await flow.scan('BOX-1'); expect(query).toHaveBeenCalledTimes(3); expect(flow.remark.value).toBe('');
+    flow.dispose(); await flow.scan('BOX-1'); expect(query).toHaveBeenCalledTimes(3); expect(flow.remark.value).toBe('');
     resolve(value); await pending; expect(flow.result.value).toBeNull(); expect(flow.notice.value).toBeNull();
-    flow.resume(); await flow.scan('BOX-1'); expect(flow.result.value).toEqual(value); expect(confirm).not.toHaveBeenCalled();
+    flow = useReceiving(); flow.resume(); await flow.scan('BOX-1'); expect(flow.result.value).toEqual(value); expect(confirm).not.toHaveBeenCalled();
   });
-  it('does not apply a late receiving receipt or automatically send writes after a page is hidden', async () => {
+  it('retains the receipt scope and unsent remark, and submits only after manual confirmation on wake', async () => {
+    const query = vi.spyOn(api, 'query').mockResolvedValue(snapshot());
+    const confirm = vi.spyOn(api, 'confirm').mockImplementation(async input => receipt(input));
+    const flow = useReceiving(); await flow.scan('BOX-1'); flow.remark.value = '送到一楼';
+    flow.pause(); await flow.submit(); flow.resume();
+    expect(query).toHaveBeenCalledOnce(); expect(confirm).not.toHaveBeenCalled();
+    expect(flow.remark.value).toBe('送到一楼'); expect(flow.canReceive.value).toBe(true);
+    await flow.submit();
+    expect(confirm.mock.calls[0][0]).toMatchObject({ remark: '送到一楼', version: 7, object: { containerCode: 'BOX-1' } });
+  });
+  it('settles a receiving receipt during sleep and keeps the release question on wake', async () => {
     vi.spyOn(api, 'query').mockResolvedValue(snapshot()); let resolve!: (data: ReceivingOperationReceipt) => void;
     const confirm = vi.spyOn(api, 'confirm').mockReturnValue(new Promise(done => { resolve = done; }));
     const flow = useReceiving(); await flow.scan('BOX-1'); const pending = flow.submit(); const input = confirm.mock.lastCall![0];
     flow.pause(); resolve(receipt(input)); await pending; flow.resume();
-    expect(flow.result.value).toBeNull(); expect(flow.notice.value).toBeNull(); expect(confirm).toHaveBeenCalledOnce();
+    expect(flow.result.value).toBeNull(); expect(flow.notice.value?.text).toContain('接收完成'); expect(flow.release.asking.value).toBe(true);
+    expect(confirm).toHaveBeenCalledOnce();
   });
 });

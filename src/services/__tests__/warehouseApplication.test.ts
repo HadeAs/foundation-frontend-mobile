@@ -164,7 +164,7 @@ describe('warehouse application', () => {
     const submit = flow.submit();
     expect(flow.disabled.value).toBe(true);
     flow.clear(); expect(flow.object.value).not.toBeNull();
-    flow.pause(); await finish(submit);
+    flow.dispose(); await finish(submit);
     expect(flow.notice.value).toBeNull();
     expect(flow.object.value).toBeNull();
   });

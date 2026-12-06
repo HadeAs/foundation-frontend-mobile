@@ -186,7 +186,9 @@ describe('warehouse application 2026-10-12.1', () => {
       expect(send.mock.calls[1][2]).not.toBe(send.mock.calls[0][2]);
       expect(page.get('.pending-submission').text()).toContain('BOX-2');
       await page.get('.footer button').trigger('tap');
+      hooks.hide.forEach(hide => hide()); hooks.show.forEach(show => show()); await flushPromises();
       expect(page.find('.pending-submission').exists()).toBe(false);
+      expect(send).toHaveBeenCalledTimes(2);
     } finally { page.unmount(); }
 
     const reopened = useWarehouseApplication();
@@ -243,10 +245,10 @@ describe('warehouse application 2026-10-12.1', () => {
     } finally { wrapper.unmount(); }
   });
   it('ignores hidden scans and late detail results after loading a new object', async () => {
-    const flow = await ready(object('VEHICLE')); let resolve!: (value: BoxMaterials) => void;
+    let flow = await ready(object('VEHICLE')); let resolve!: (value: BoxMaterials) => void;
     vi.spyOn(api, 'getMaterials').mockImplementationOnce(() => new Promise(done => { resolve = done; }));
-    const work = flow.openMaterials('BOX-1'); flow.pause(); await flow.scan(''); expect(flow.notice.value).toBeNull();
-    flow.resume(); vi.mocked(api.getObject).mockResolvedValue(object()); await flow.scan('BOX-1');
+    const work = flow.openMaterials('BOX-1'); flow.dispose(); await flow.scan(''); expect(flow.notice.value).toBeNull();
+    flow = useWarehouseApplication(); flow.resume(); vi.mocked(api.getObject).mockResolvedValue(object()); await flow.scan('BOX-1');
     resolve({ box: object().object, sourceSystem: 'LES', totalQuantity: 1, materials: object().boxes[0].materials }); await work;
     expect(flow.object.value?.scanType).toBe('BOX'); expect(flow.detail.value).toBeNull(); expect(flow.busy.value).toBe(false);
   });
@@ -257,10 +259,10 @@ describe('warehouse application 2026-10-12.1', () => {
     const old = flow.submit(); const input = submit.mock.calls[0]; flow.pause(); flow.resume(); await flow.scan('BOX-1'); await flow.submit();
     expect(submit).toHaveBeenCalledOnce();
     reject(new ApiRequestError('旧申请被拒绝', 400)); await old; await flow.submit();
-    expect(submit).toHaveBeenCalledOnce(); expect(flow.object.value).toBeNull(); expect(flow.notice.value).toBeNull();
+    expect(submit).toHaveBeenCalledOnce(); expect(flow.object.value?.eligibility.allowed).toBe(false); expect(flow.notice.value?.text).toBe('旧申请被拒绝');
     expect(flow.pending.value).toBeNull(); expect(input[2]).toMatch(/^[0-9a-f-]{36}$/i);
   });
-  it('shows optional batch and physical state without changing the fixed page workflow, and clears on hiding', async () => {
+  it('shows optional batch and physical state without changing the fixed page workflow, and retains the object on wake', async () => {
     vi.spyOn(api, 'getObject').mockResolvedValue(object());
     const wrapper = mount(ApplicationPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
     try {
@@ -269,8 +271,8 @@ describe('warehouse application 2026-10-12.1', () => {
       expect(wrapper.text()).toContain('已确认非空'); expect(wrapper.text()).toContain('批次 000001');
       expect(wrapper.get('.material-quantity').text()).toBe('1'); expect(wrapper.text()).not.toContain('undefined');
       expect(wrapper.get('.footer .primary').attributes('disabled')).toBeUndefined();
-      hooks.hide.forEach(hide => hide()); await wrapper.vm.$nextTick(); expect(wrapper.find('.object-card').exists()).toBe(false);
-      expect(wrapper.find('.list-scroll').exists()).toBe(false);
+      hooks.hide.forEach(hide => hide()); hooks.show.forEach(show => show()); await wrapper.vm.$nextTick();
+      expect(wrapper.get('.object-card').text()).toContain('BOX-1'); expect(wrapper.text()).toContain('批次 000001');
     } finally { wrapper.unmount(); }
   });
   it('groups a vehicle by order and shows the original boxes, panels, batch and quantities', async () => {

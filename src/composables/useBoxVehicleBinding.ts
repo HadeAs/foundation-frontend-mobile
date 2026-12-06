@@ -32,14 +32,15 @@ export function useBoxVehicleBinding() {
     generation++; vehicle.value = null; review.value = null; rebind.value = null;
     pending.value = []; notice.value = null; busy.value = false; attempt = null;
   }
-  function pause() { active = false; clear(); }
+  function pause() { active = false; }
+  function dispose() { active = false; clear(); }
   function resume() { active = true; }
   async function run(action: (current: () => boolean) => Promise<void>) {
     if (busy.value || !active) return;
     const id = generation;
     busy.value = true; notice.value = null;
-    try { await action(() => active && id === generation); }
-    catch (error) { if (active && id === generation) notify(error instanceof Error ? error.message : '操作失败，请重试', true); }
+    try { await action(() => id === generation); }
+    catch (error) { if (id === generation) notify(error instanceof Error ? error.message : '操作失败，请重试', true); }
     finally { if (id === generation) busy.value = false; }
   }
   function known(code: string) {
@@ -142,6 +143,6 @@ export function useBoxVehicleBinding() {
       clear(); notify('料箱绑车成功');
     });
   }
-  return { vehicle, review, rebind, pending, busy, disabled, notice, canSubmit, notify, clear, pause, resume,
+  return { vehicle, review, rebind, pending, busy, disabled, notice, canSubmit, notify, clear, pause, resume, dispose,
     scan, keepBindings, chooseRebind, remove, unbindAll, submit };
 }

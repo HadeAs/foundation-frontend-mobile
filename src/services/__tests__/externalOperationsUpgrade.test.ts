@@ -59,12 +59,12 @@ describe.each(['shipping', 'application'] as const)('%s external checkpoint reco
     send.mockRejectedValue(new ApiRequestError('明确失败，原记录未找到', status)); await flow.submit();
     expect(flow.pending.value?.input).toEqual(original); expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
   });
-  it('settles a valid late success without restoring hidden page content', async () => {
+  it('settles a valid late success without restoring a closed page', async () => {
     const { flow, create } = setup(); await flow.scan('BOX-1');
     let release!: () => void;
     if (kind === 'shipping') vi.mocked(shippingApi.submit).mockImplementation(input => new Promise(resolve => { release = () => resolve(shippingReceipt(input)); }));
     else vi.mocked(warehouseApplicationApi.submit).mockImplementation((_object, _version, id) => new Promise(resolve => { release = () => resolve(applicationReceipt(id!)); }));
-    const work = flow.submit(); flow.pause(); release(); await work;
+    const work = flow.submit(); flow.dispose(); release(); await work;
     expect(flow.object.value).toBeNull(); expect(flow.notice.value).toBeNull(); expect(create().pending.value).toBeNull();
   });
   it('does not POST if the original request cannot be saved', async () => {

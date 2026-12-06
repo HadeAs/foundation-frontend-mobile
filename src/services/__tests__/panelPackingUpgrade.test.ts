@@ -55,6 +55,8 @@ describe('panel packing 2026-10-12.1', () => {
       .mockImplementationOnce(async (_box, _version, _codes, options) => receipt(options!.requestId!));
     await flow.submit(); await flow.continueMixed(); expect(bind).toHaveBeenCalledTimes(2);
     expect(flow.mixed.value).not.toBeNull(); expect(flow.pending.value).toHaveLength(1);
+    flow.pause(); flow.resume();
+    expect(bind).toHaveBeenCalledTimes(2);
     await flow.continueMixed(); expect(bind.mock.calls[2]).toEqual(bind.mock.calls[1]); expect(flow.box.value).toBeNull();
   });
   it('drops expired confirmation on conflict, retains the page and requires a new confirmation flow', async () => {
@@ -136,16 +138,44 @@ describe('panel packing 2026-10-12.1', () => {
     await flow.unbindAll(); expect(flow.box.value?.empty).toBe(false); expect(flow.box.value?.contentState).toBe('UNKNOWN');
     expect(flow.box.value?.box.version).toBe(3); expect(flow.notice.value?.text).toContain('一键解绑已完成'); expect(flow.canStage.value).toBe(false);
   });
-  it('drops late confirmation replies after hide/reset and starts clean when shown again', async () => {
+  it('keeps a panel lookup that finishes during sleep and submits all panels for the original box', async () => {
+    const flow = await ready();
+    let finishScan!: (value: ReturnType<typeof panel>) => void;
+    vi.mocked(api.getPanel).mockImplementationOnce(() => new Promise(done => { finishScan = done; }));
+    const bind = vi.spyOn(api, 'bind').mockImplementation(async (_box, _version, codes, options) => {
+      const result = receipt(options!.requestId!);
+      return { ...result, affectedCount: codes.length, box: { ...result.box, materialQuantity: codes.length } };
+    });
+    const lookup = flow.scan('P2');
+    flow.pause();
+    finishScan(panel('P2')); await lookup;
+    await flow.scan('HIDDEN'); await flow.submit();
+    expect(api.getPanel).toHaveBeenCalledTimes(2); expect(bind).not.toHaveBeenCalled();
+    flow.resume(); await flow.scan('P3'); await flow.submit();
+    expect(bind).toHaveBeenCalledOnce();
+    expect(bind).toHaveBeenCalledWith('BOX-1', 2, ['P1', 'P2', 'P3'], { requestId: expect.any(String) });
+    expect(flow.box.value).toBeNull();
+  });
+  it('accepts the current binding receipt during sleep without submitting again on wake', async () => {
     const flow = await ready(); let resolve!: (result: BoxBindingResult) => void;
     const bind = vi.spyOn(api, 'bind').mockImplementation(() => new Promise(done => { resolve = done; }));
-    const work = flow.submit(); await flow.submit(); expect(bind).toHaveBeenCalledOnce(); flow.pause();
+    const work = flow.submit(); flow.pause();
+    expect(flow.busy.value).toBe(true);
+    resolve(receipt(bind.mock.calls[0][3]!.requestId!)); await work;
+    flow.resume(); await flow.submit();
+    expect(bind).toHaveBeenCalledOnce(); expect(flow.notice.value?.text).toBe('装箱成功');
+    expect(flow.box.value).toBeNull(); expect(flow.pending.value).toEqual([]);
+  });
+  it('discards a late confirmation after leaving the page', async () => {
+    const flow = await ready(); let resolve!: (result: BoxBindingResult) => void;
+    const bind = vi.spyOn(api, 'bind').mockImplementation(() => new Promise(done => { resolve = done; }));
+    const work = flow.submit(); await flow.submit(); expect(bind).toHaveBeenCalledOnce(); flow.dispose();
     resolve(confirmation(bind.mock.calls[0][3]!.requestId!)); await work;
     expect(flow.mixed.value).toBeNull(); expect(flow.pending.value).toEqual([]); expect(flow.notice.value).toBeNull();
-    await flow.scan('BOX-1'); expect(api.getBox).toHaveBeenCalledOnce(); flow.resume(); await flow.scan('BOX-1'); expect(flow.box.value).not.toBeNull();
+    await flow.scan('BOX-1'); expect(api.getBox).toHaveBeenCalledOnce();
   });
-  it('renders batch text, omits missing names, confirms without clearing, and resets on hide', async () => {
-    vi.spyOn(api, 'getBox').mockResolvedValue(boundBox()); vi.spyOn(api, 'getPanel').mockResolvedValue(panel());
+  it('preserves the box, panels and confirmation through sleep, then resumes PDA scanning', async () => {
+    vi.spyOn(api, 'getBox').mockResolvedValue(boundBox()); vi.spyOn(api, 'getPanel').mockImplementation(async code => panel(code));
     vi.spyOn(api, 'bind').mockImplementation(async (_box, _version, _codes, options) => confirmation(options!.requestId!));
     const wrapper = mount(PackingPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
     try {
@@ -156,8 +186,19 @@ describe('panel packing 2026-10-12.1', () => {
       await wrapper.findAll('.footer button')[2].trigger('tap'); await vi.dynamicImportSettled();
       expect(wrapper.get('[role="dialog"]').attributes('aria-label')).toBe('混料确认'); expect(wrapper.findAll('.material-card')).toHaveLength(2);
       expect(wrapper.getComponent(ScanInput).props('disabled')).toBe(true); expect(wrapper.findAll('.footer button')[0].attributes('disabled')).toBeDefined();
-      await wrapper.findAll('.modal-actions button')[0].trigger('tap'); expect(wrapper.findAll('.material-card')).toHaveLength(2);
-      hooks.hide.forEach(hide => hide()); await wrapper.vm.$nextTick(); expect(wrapper.find('.box-card').exists()).toBe(false);
+      hooks.hide.forEach(hide => hide()); hooks.show.forEach(show => show()); await wrapper.vm.$nextTick();
+      expect(wrapper.get('[role="dialog"]').attributes('aria-label')).toBe('混料确认');
+      await wrapper.findAll('.modal-actions button')[0].trigger('tap');
+      hooks.hide.forEach(hide => hide());
+      const broadcast = (value: string) => window.dispatchEvent(new CustomEvent('pda-scan', { detail: { value } }));
+      broadcast('HIDDEN'); await vi.dynamicImportSettled();
+      expect(api.getPanel).toHaveBeenCalledTimes(1);
+      hooks.show.forEach(show => show()); broadcast('P2'); await vi.dynamicImportSettled();
+      expect(wrapper.get('.box-card').text()).toContain('BOX-1');
+      expect(wrapper.findAll('.material-heading').map(row => row.text())).toEqual(['BOUND已绑定', 'P1待绑定', 'P2待绑定']);
+      expect(api.getBox).toHaveBeenCalledOnce(); expect(api.bind).toHaveBeenCalledOnce();
+      await wrapper.findAll('.footer button')[0].trigger('tap');
+      expect(wrapper.find('.box-card').exists()).toBe(false); expect(wrapper.findAll('.material-card')).toHaveLength(0);
     } finally { wrapper.unmount(); }
   });
 });

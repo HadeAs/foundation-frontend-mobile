@@ -119,20 +119,20 @@ describe('panel unbinding 2026-10-12.1', () => {
     vi.spyOn(api, 'unbindAll').mockImplementation(async (_code, _version, id) => receipt(id!, 1, 2));
     await flow.submit(); expect(flow.box.value).not.toBeNull(); expect(flow.confirmation.value).toBe('all'); expect(flow.notice.value?.error).toBe(true);
   });
-  it('ignores a late query when hidden and resumes with a clean page', async () => {
+  it('ignores a late query when leaving and resumes with a clean page', async () => {
     let resolve!: (value: BoxBindings) => void; const get = vi.spyOn(api, 'getBox').mockImplementationOnce(() => new Promise(done => { resolve = done; })).mockResolvedValue(box());
-    const flow = usePanelUnbinding(); const work = flow.scan('BOX-1'); flow.pause(); resolve(box()); await work;
+    let flow = usePanelUnbinding(); const work = flow.scan('BOX-1'); flow.dispose(); resolve(box()); await work;
     expect(flow.box.value).toBeNull(); expect(flow.notice.value).toBeNull(); await flow.scan('BOX-1'); expect(get).toHaveBeenCalledOnce();
-    flow.resume(); await flow.scan('BOX-1'); expect(flow.box.value).not.toBeNull();
+    flow = usePanelUnbinding(); flow.resume(); await flow.scan('BOX-1'); expect(flow.box.value).not.toBeNull();
   });
-  it('prevents duplicate writes and ignores a late completed receipt after hiding', async () => {
+  it('prevents duplicate writes and ignores a late completed receipt after leaving', async () => {
     const flow = await ready(); await flow.scan('PANEL-1'); flow.requestUnbind('selected');
     let resolve!: (value: BoxReceipt) => void; const submit = vi.spyOn(api, 'unbindSelected').mockImplementation(() => new Promise(done => { resolve = done; }));
-    const work = flow.submit(); await flow.submit(); expect(submit).toHaveBeenCalledOnce(); flow.pause();
+    const work = flow.submit(); await flow.submit(); expect(submit).toHaveBeenCalledOnce(); flow.dispose();
     resolve(receipt(submit.mock.calls[0][3]!)); await work;
     expect(flow.box.value).toBeNull(); expect(flow.selected.value).toEqual([]); expect(flow.confirmation.value).toBeNull(); expect(flow.notice.value).toBeNull();
   });
-  it('renders per-line batches and optional text, keeps modal context, then resets on hide', async () => {
+  it('renders per-line batches and optional text, keeps modal context, and retains selections on wake', async () => {
     vi.spyOn(api, 'getBox').mockResolvedValue(box());
     const wrapper = mount(UnbindingPage, { global: { stubs: pageStubs } });
     try {
@@ -143,7 +143,8 @@ describe('panel unbinding 2026-10-12.1', () => {
       await wrapper.findAll('.footer button')[2].trigger('tap'); expect(wrapper.get('[role="dialog"]').attributes('aria-label')).toBe('确认解绑');
       expect(wrapper.getComponent(ScanInput).props('disabled')).toBe(true); expect(wrapper.findAll('.binding-row input[type="checkbox"]')[0].attributes('disabled')).toBeDefined();
       await wrapper.findAll('.modal-actions button')[0].trigger('tap'); expect(wrapper.text()).toContain('已选 1 / 2');
-      hooks.hide.forEach(hide => hide()); await wrapper.vm.$nextTick(); expect(wrapper.find('.box-card').exists()).toBe(false);
+      hooks.hide.forEach(hide => hide()); hooks.show.forEach(show => show()); await wrapper.vm.$nextTick();
+      expect(wrapper.get('.box-card').text()).toContain('BOX-1'); expect(wrapper.text()).toContain('已选 1 / 2');
     } finally { wrapper.unmount(); }
   });
   it('disables footer and checkboxes for a visible ineligible box', async () => {

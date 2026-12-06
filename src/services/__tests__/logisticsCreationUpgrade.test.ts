@@ -171,15 +171,15 @@ describe('logistics creation 2026-10-12.1', () => {
     await flow.returnToWarehouse(); expect(returning.mock.lastCall?.[0]).not.toHaveProperty('shippingNo');
     await flow.scan('KW-1'); await flow.submit(); expect(create.mock.lastCall?.[0]).not.toHaveProperty('shippingNo');
   });
-  it('drops hidden query/creation responses and does not issue writes until shown and manually submitted again', async () => {
+  it('drops obsolete query/creation responses and does not issue writes until shown and manually submitted again', async () => {
     let resolve!: (value: LogisticsOptions) => void; const get = vi.spyOn(api, 'getOptions').mockReturnValueOnce(new Promise(done => { resolve = done; }));
-    const flow = useLogisticsCreation(); const pending = flow.scan('CAR-1'); flow.pause(); resolve(snapshot()); await pending;
+    let flow = useLogisticsCreation(); const pending = flow.scan('CAR-1'); flow.dispose(); resolve(snapshot()); await pending;
     expect(flow.options.value).toBeNull(); await flow.scan('CAR-1'); expect(get).toHaveBeenCalledOnce();
-    flow.resume(); get.mockResolvedValue(snapshot()); await flow.scan('CAR-1'); let resolveTask!: (value: TaskCreationResponse) => void;
+    flow = useLogisticsCreation(); flow.resume(); get.mockResolvedValue(snapshot()); await flow.scan('CAR-1'); let resolveTask!: (value: TaskCreationResponse) => void;
     const create = vi.spyOn(api, 'create').mockReturnValueOnce(new Promise(done => { resolveTask = done; }));
-    const submit = flow.submit(); flow.pause(); resolveTask(receipt(create.mock.lastCall![0])); await submit;
+    const submit = flow.submit(); flow.dispose(); resolveTask(receipt(create.mock.lastCall![0])); await submit;
     expect(flow.options.value).toBeNull(); expect(flow.notice.value).toBeNull(); await flow.submit(); expect(create).toHaveBeenCalledOnce();
-    flow.resume(); expect(create).toHaveBeenCalledOnce(); expect(flow.options.value).toBeNull();
+    flow = useLogisticsCreation(); flow.resume(); expect(create).toHaveBeenCalledOnce(); expect(flow.options.value).toBeNull();
   });
   it('renders actual content without a fabricated current location, blocks hidden input and modal background actions', async () => {
     const data = snapshot(); data.object.contentState = 'UNKNOWN'; const get = vi.spyOn(api, 'getOptions').mockResolvedValue(data);
@@ -188,17 +188,20 @@ describe('logistics creation 2026-10-12.1', () => {
     expect(wrapper.text()).toContain('实际内容'); expect(wrapper.text()).toContain('未确认'); expect(wrapper.text()).not.toContain('当前位置');
     await wrapper.get('.choice').trigger('tap'); await wrapper.get('.footer button').trigger('tap');
     expect(wrapper.find('.cascade-modal').exists()).toBe(true); expect(wrapper.text()).toContain('CAR-1');
-    hooks.hide.forEach(fn => fn()); await flushPromises(); expect(wrapper.find('.choice').exists()).toBe(false);
+    hooks.hide.forEach(fn => fn()); await flushPromises(); expect(wrapper.find('.choice').exists()).toBe(true);
     wrapper.findComponent(ScanInput).vm.$emit('scan', 'CAR-1'); await flushPromises(); expect(get).toHaveBeenCalledOnce();
-    hooks.show.forEach(fn => fn()); wrapper.findComponent(ScanInput).vm.$emit('scan', 'CAR-1'); await flushPromises(); expect(get).toHaveBeenCalledTimes(2);
+    hooks.show.forEach(fn => fn()); await flushPromises();
+    expect(wrapper.find('.cascade-modal').exists()).toBe(true);
+    await wrapper.get('.cascade-modal .actions button').trigger('tap');
+    wrapper.findComponent(ScanInput).vm.$emit('scan', 'CAR-1'); await flushPromises(); expect(get).toHaveBeenCalledTimes(2);
     wrapper.unmount();
   });
-  it('queries a handed-off vehicle once on load without creating a task and does not restore it after hiding', async () => {
+  it('queries a handed-off vehicle once on load without creating a task and retains it on wake', async () => {
     const get = vi.spyOn(api, 'getOptions').mockResolvedValue(snapshot()); const create = vi.spyOn(api, 'create');
     const wrapper = mount(LogisticsPage, { global: { stubs: { picker: true } } });
     hooks.load.forEach(fn => fn({ scanCode: 'CAR-1', shippingNo: 'SHIP-1' })); hooks.show.forEach(fn => fn()); await flushPromises();
     expect(get).toHaveBeenCalledOnce(); expect(create).not.toHaveBeenCalled(); expect(wrapper.text()).toContain('CAR-1');
     hooks.hide.forEach(fn => fn()); hooks.show.forEach(fn => fn()); await flushPromises();
-    expect(get).toHaveBeenCalledOnce(); expect(wrapper.find('.choice').exists()).toBe(false); wrapper.unmount();
+    expect(get).toHaveBeenCalledOnce(); expect(wrapper.find('.choice').exists()).toBe(true); wrapper.unmount();
   });
 });

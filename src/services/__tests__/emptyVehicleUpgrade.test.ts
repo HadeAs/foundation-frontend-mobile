@@ -97,13 +97,13 @@ describe('empty vehicle 2026-10-12.1', () => {
     expect(call.mock.calls[2][0].requestId).not.toBe(call.mock.calls[1][0].requestId); expect(call.mock.calls[2][0].destinationLocationCode).toBe('DEST-2');
     await flow.scan('DEST-3'); await flow.confirmReplacement(); expect(flow.options.value).toBeNull(); expect(flow.notice.value?.text).toBe('目标已占用');
   });
-  it('ignores hidden queries and late call results, restores an empty active page and never restores writes', async () => {
+  it('ignores obsolete queries and late call results, restores an empty active page and never restores writes', async () => {
     let resolve!: (data: EmptyVehicleOptions) => void; const get = vi.spyOn(api, 'getOrigins').mockReturnValueOnce(new Promise(done => { resolve = done; }));
-    const flow = useEmptyVehicle(); const pending = flow.scan('DEST-1'); flow.pause(); resolve(snapshot()); await pending;
+    let flow = useEmptyVehicle(); const pending = flow.scan('DEST-1'); flow.dispose(); resolve(snapshot()); await pending;
     expect(flow.options.value).toBeNull(); await flow.scan('DEST-1'); expect(get).toHaveBeenCalledOnce();
-    flow.resume(); get.mockResolvedValue(snapshot()); await flow.scan('DEST-1'); let resolveTask!: (data: TaskCreationResponse) => void;
+    flow = useEmptyVehicle(); flow.resume(); get.mockResolvedValue(snapshot()); await flow.scan('DEST-1'); let resolveTask!: (data: TaskCreationResponse) => void;
     const call = vi.spyOn(api, 'call').mockReturnValueOnce(new Promise(done => { resolveTask = done; })); const submit = flow.submit();
-    flow.pause(); flow.resume(); resolveTask(receipt(call.mock.lastCall![0])); await submit;
+    flow.dispose(); flow = useEmptyVehicle(); flow.resume(); resolveTask(receipt(call.mock.lastCall![0])); await submit;
     expect(flow.options.value).toBeNull(); expect(flow.notice.value).toBeNull(); await flow.submit(); expect(call).toHaveBeenCalledOnce();
   });
   it('renders candidate physical content separately from the path, blocks modal clear and drops hidden scan events', async () => {
@@ -112,7 +112,11 @@ describe('empty vehicle 2026-10-12.1', () => {
     expect(wrapper.get('.choice').text()).not.toContain('CAR-1'); expect(wrapper.text()).toContain('实际内容'); expect(wrapper.text()).toContain('未确认');
     await wrapper.get('.choice').trigger('tap'); await wrapper.get('.footer button').trigger('tap'); expect(wrapper.find('.cascade-modal').exists()).toBe(true);
     expect(wrapper.text()).toContain('CAR-1'); hooks.hide.forEach(fn => fn()); await flushPromises();
-    wrapper.findComponent(ScanInput).vm.$emit('scan', 'DEST-2'); await flushPromises(); expect(get).toHaveBeenCalledOnce(); expect(wrapper.find('.choice').exists()).toBe(false);
-    hooks.show.forEach(fn => fn()); wrapper.findComponent(ScanInput).vm.$emit('scan', 'DEST-2'); await flushPromises(); expect(get).toHaveBeenCalledTimes(2); wrapper.unmount();
+    wrapper.findComponent(ScanInput).vm.$emit('scan', 'DEST-2'); await flushPromises(); expect(get).toHaveBeenCalledOnce(); expect(wrapper.find('.choice').exists()).toBe(true);
+    hooks.show.forEach(fn => fn()); await flushPromises();
+    expect(wrapper.find('.cascade-modal').exists()).toBe(true);
+    await wrapper.get('.cascade-modal .actions button').trigger('tap');
+    wrapper.findComponent(ScanInput).vm.$emit('scan', 'DEST-2'); await flushPromises();
+    await wrapper.get('.modal-actions .primary').trigger('tap'); await flushPromises(); expect(get).toHaveBeenCalledTimes(2); wrapper.unmount();
   });
 });

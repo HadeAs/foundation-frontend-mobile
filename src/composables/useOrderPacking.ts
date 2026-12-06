@@ -42,15 +42,16 @@ export function useOrderPacking() {
     notice.value = null;
     busy.value = false;
   }
-  function pause() { active = false; clear(); }
+  function pause() { active = false; }
+  function dispose() { active = false; clear(); }
   function resume() { active = true; }
   async function run(action: (current: () => boolean) => Promise<void>) {
     if (busy.value || !active) return;
     const id = generation;
     busy.value = true;
     notice.value = null;
-    try { await action(() => active && id === generation); }
-    catch (error) { if (active && id === generation) notify(error instanceof Error ? error.message : '请求失败，请重试', true); }
+    try { await action(() => id === generation); }
+    catch (error) { if (id === generation) notify(error instanceof Error ? error.message : '请求失败，请重试', true); }
     finally { if (id === generation) busy.value = false; }
   }
   function acceptBox(result: BoxBindings) {
@@ -104,7 +105,7 @@ export function useOrderPacking() {
       integer(value.affectedCount, 0) && Number.isFinite(Date.parse(value.processedTime)) && value.box?.boxCode === code &&
       integer(value.box.version) && value.box.version > version && integer(value.box.materialQuantity, 0);
   }
-  function cancelMixed() { if (!busy.value) { mixed.value = null; attempt = null; } }
+  function cancelMixed() { if (active && !busy.value) { mixed.value = null; attempt = null; } }
   async function send(input: OrderInput) {
     attempt = input;
     await run(async (current) => {
@@ -151,5 +152,5 @@ export function useOrderPacking() {
     await send(same ? attempt! : { ...input, options: { requestId: requestId(), confirmMixed: true, confirmationToken: confirmation.confirmationToken } });
   }
   return { box, review, representative, order, quantity, mixed, busy, disabled, notice, canSubmit,
-    notify, clear, pause, resume, scan, unbindAll, submit, cancelMixed, continueMixed };
+    notify, clear, pause, resume, dispose, scan, unbindAll, submit, cancelMixed, continueMixed };
 }

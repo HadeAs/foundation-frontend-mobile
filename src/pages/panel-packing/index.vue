@@ -7,7 +7,7 @@ import { useKeyboardScanner } from '../../composables/useKeyboardScanner';
 import { usePdaScanner } from '../../composables/usePdaScanner';
 import { usePanelPacking } from '../../composables/usePanelPacking';
 
-const { box, review, pending, mixed, busy, disabled, notice, canJoint, canSubmit, notify, clear, pause, resume,
+const { box, review, pending, mixed, busy, disabled, notice, canJoint, canSubmit, notify, clear, pause, resume, dispose,
   scan, keepBindings, unbindAll, getJoint, remove, submit, cancelMixed, continueMixed } = usePanelPacking();
 const input = ref('');
 let active = false;
@@ -28,24 +28,27 @@ function clearPage() {
   resetKeyboard();
 }
 function goBack() { if (!busy.value) uni.navigateBack(); }
+function scheduleNotice() {
+  clearTimeout(noticeTimer);
+  if (active && notice.value) noticeTimer = setTimeout(() => { notice.value = null; }, notice.value.error ? 6500 : 2500);
+}
+watch(notice, scheduleNotice);
 onShow(() => {
   active = true;
   resume();
+  scheduleNotice();
 });
 onHide(() => {
   active = false;
   pause();
+  clearTimeout(noticeTimer);
   input.value = '';
   resetKeyboard();
-});
-watch(notice, (value) => {
-  clearTimeout(noticeTimer);
-  if (value) noticeTimer = setTimeout(() => { notice.value = null; }, value.error ? 6500 : 2500);
 });
 onUnmounted(() => {
   active = false;
   clearTimeout(noticeTimer);
-  pause();
+  dispose();
 });
 </script>
 

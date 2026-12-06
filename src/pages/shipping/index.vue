@@ -1,21 +1,21 @@
 <script setup lang="ts">
 import OperationNotice from '../../components/OperationNotice.vue';
 import PendingSubmission from '../../components/PendingSubmission.vue';
-import { onUnmounted, ref, watch } from 'vue';
-import { onHide, onShow } from '@dcloudio/uni-app';
+import { ref } from 'vue';
 import ScanInput from '../../components/ScanInput.vue';
+import { useScanPageLifecycle } from '../../composables/useScanPageLifecycle';
 import { useKeyboardScanner } from '../../composables/useKeyboardScanner';
 import { usePdaScanner } from '../../composables/usePdaScanner';
 import { useShipping } from '../../composables/useShipping';
 import MaterialRows from '../../components/MaterialRows.vue';
 
-const { pending, storageError, shipped, dismissLogistics, object, materials, detail, busy, disabled, canSubmit, notice, notify, clear, pause, resume, scan, openMaterials, closeMaterials, submit } = useShipping();
+const flow = useShipping();
+const { pending, storageError, shipped, dismissLogistics, object, materials, detail, busy, disabled, canSubmit, notice, notify, clear, resume, scan, openMaterials, closeMaterials, submit } = flow;
 const contentStateNames = { UNKNOWN: '未确认', EMPTY: '已确认空载', LOADED: '已确认非空' };
 const input = ref('');
-let active = false;
-let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+const isActive = useScanPageLifecycle(flow, input);
 async function handleScan(value: string) {
-  if (!active || disabled.value) return;
+  if (!isActive() || disabled.value) return;
   input.value = '';
   await scan(value);
 }
@@ -24,33 +24,17 @@ const { reset: resetKeyboard } = useKeyboardScanner(handleScan, disabled);
 function clearPage() { if (!disabled.value) { clear(); input.value = ''; resetKeyboard(); } }
 function continueLogistics() {
   const receipt = shipped.value;
-  if (!active || !receipt || busy.value) return;
-  const current = () => active && shipped.value === receipt;
+  if (!isActive() || !receipt || busy.value) return;
+  const current = () => shipped.value === receipt;
   busy.value = true;
   uni.navigateTo({
     url: `/pages/logistics-create/index?scanCode=${encodeURIComponent(receipt.object.containerCode)}&shippingNo=${encodeURIComponent(receipt.shippingNo)}`,
-    success: () => { if (current()) { busy.value = false; dismissLogistics(); } },
+    success: () => { if (current()) { busy.value = false; shipped.value = null; } },
     fail: () => { if (current()) notify('无法打开物流任务页面，请重试；成品发货已完成', true); },
     complete: () => { if (current()) busy.value = false; }
   });
 }
 function goBack() { if (!busy.value) uni.navigateBack(); }
-onShow(() => { active = true; resume(); });
-onHide(() => {
-  active = false;
-  pause();
-  input.value = '';
-  resetKeyboard();
-});
-watch(notice, (value) => {
-  clearTimeout(noticeTimer);
-  if (value) noticeTimer = setTimeout(() => { notice.value = null; }, value.error ? 6500 : 2500);
-});
-onUnmounted(() => {
-  active = false;
-  clearTimeout(noticeTimer);
-  pause();
-});
 </script>
 
 <template>

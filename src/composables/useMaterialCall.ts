@@ -41,7 +41,8 @@ export function useMaterialCall() {
   const storageKey = `foundation.material-calls.real.${environment}.${account}`;
   let generation = 0;
   let running = false;
-  function notify(text: string, error = false) { if (available()) notice.value = { text, error }; }
+  function notify(text: string, error = false) { if (sameScope()) notice.value = { text, error }; }
+  function inputError(text: string, error = false) { if (active.value) notify(text, error); }
   function restore() {
     try {
       const stored: unknown = uni.getStorageSync(storageKey);
@@ -77,16 +78,16 @@ export function useMaterialCall() {
     busy.value = false; notice.value = null;
   }
   function clear() { if (available() && !attempt.value && !storageError.value) resetView(); }
-  function pause() { active.value = false; resetView(); }
+  function pause() { active.value = false; }
+  function dispose() { active.value = false; resetView(); }
   async function resume() {
     active.value = true;
-    notice.value = null;
     if (!sameScope()) {
       resetView(); storageError.value = '账号或环境已变化，请重新进入手动叫料页面';
       notice.value = { text: storageError.value, error: true }; return;
     }
-    if (!running) restore();
-    busy.value = running;
+    if (running) return;
+    restore();
     if (attempt.value) {
       location.value = attempt.value.location; order.value = attempt.value.input.orderNo;
       notify(storageError.value || attempt.value.reason, true);
@@ -96,8 +97,8 @@ export function useMaterialCall() {
     if (running || !available()) return;
     const id = generation;
     running = true; busy.value = true; notice.value = null;
-    try { await action(() => available() && id === generation); }
-    catch (error) { if (available() && id === generation) notify(reason(error), true); }
+    try { await action(() => sameScope() && id === generation); }
+    catch (error) { if (sameScope() && id === generation) notify(reason(error), true); }
     finally { running = false; busy.value = false; }
   }
   async function scan(raw: string) {
@@ -159,8 +160,8 @@ export function useMaterialCall() {
     if (attempt.value?.input.requestId !== input.requestId) return;
     const exceptions = value.tasks.filter((task) => ['FAILED', 'UNKNOWN', 'CANCELLED'].includes(task.dispatchState));
     try { save(null); } catch { storageError.value = '叫料结果记录保存失败，请保留原请求标识并核实，勿重复叫料'; throw new Error(storageError.value); }
-    if (available()) resetView();
     if (show) {
+      resetView();
       const states = { QUEUED: '等待后台派送', DISPATCHED: '已派送，不代表到达', COMPLETED: '已完成', FAILED: '派送失败', UNKNOWN: '派送结果未知', CANCELLED: '已取消' };
       notify(exceptions.length ? `叫料任务已创建（${value.callNo}），派送状态：${exceptions.map((task) => `${task.boxCode}：${task.reason || states[task.dispatchState]}`).join('；')}`
         : `叫料成功，已提交 ${value.tasks.length} 箱（${value.callNo}），${[...new Set(value.tasks.map(task => states[task.dispatchState]))].join('；')}`, !!exceptions.length);
@@ -216,5 +217,5 @@ export function useMaterialCall() {
     });
   }
   return { location, order, result, boxes, selected, busy, disabled, notice, attempt, storageError, canQuery, canSubmit,
-    notify, clear, pause, resume, scan, query, toggle, submit, check };
+    notify: inputError, clear, pause, resume, dispose, scan, query, toggle, submit, check };
 }

@@ -52,10 +52,12 @@ export function useReceiving() {
   function notify(text: string, error = false) { notice.value = { text, error }; }
   function resetView() { generation++; result.value = null; detail.value = null; confirmingClear.value = false; remark.value = ''; unresolvedCode.value = ''; busy.value = false; notice.value = null; }
   function clear() { if (!pending.value && !pendingConfirmation.value && !storageError.value && !cleaning.value && !submitting.value) resetView(); }
-  function pause() { active = false; resetView(); }
+  function pause() { active = false; }
+  function dispose() { active = false; resetView(); }
   function resume() {
-    release.restore();
     active = true;
+    if (!cleanup.sameScope()) resetView();
+    release.restore();
     if (!cleaning.value) cleanup.restore();
     if (!submitting.value) confirmation.restore();
   }
@@ -63,8 +65,8 @@ export function useReceiving() {
     if (busy.value || !active || !cleanup.sameScope()) return;
     const id = generation;
     busy.value = true; notice.value = null;
-    try { await action(() => active && id === generation && cleanup.sameScope()); }
-    catch (error) { if (active && id === generation && cleanup.sameScope()) notify(error instanceof Error ? error.message : '请求失败，请重试', true); }
+    try { await action(() => id === generation && cleanup.sameScope()); }
+    catch (error) { if (id === generation && cleanup.sameScope()) notify(error instanceof Error ? error.message : '请求失败，请重试', true); }
     finally { if (id === generation) busy.value = false; }
   }
   const text = (value: unknown, max = 128): value is string => typeof value === 'string' && !!value.trim() && value.length <= max;
@@ -170,9 +172,9 @@ export function useReceiving() {
       detail.value = data;
     });
   }
-  function closeMaterials() { if (!busy.value) detail.value = null; }
+  function closeMaterials() { if (active && !busy.value) detail.value = null; }
   function askClearWms() { if (active && canClearWms.value) { notice.value = null; confirmingClear.value = true; } }
-  function cancelClearWms() { if (!busy.value) confirmingClear.value = false; }
+  function cancelClearWms() { if (active && !busy.value) confirmingClear.value = false; }
   async function submitCleanup() {
     if (!active || !cleanup.sameScope() || !confirmingClear.value || busy.value || cleaning.value || submitting.value || pendingConfirmation.value || storageError.value) return;
     const data = result.value;
@@ -270,6 +272,6 @@ export function useReceiving() {
       } finally { submitting.value = false; }
     });
   }
-  return { release, pending, pendingConfirmation, storageError, result, materials, detail, confirmingClear, unresolvedCode, remark, busy, disabled, canReceive, canClearWms, notice, notify, clear, pause, resume, scan,
+  return { release, pending, pendingConfirmation, storageError, result, materials, detail, confirmingClear, unresolvedCode, remark, busy, disabled, canReceive, canClearWms, notice, notify, clear, pause, resume, dispose, scan,
     openMaterials, closeMaterials, askClearWms, cancelClearWms, submit };
 }

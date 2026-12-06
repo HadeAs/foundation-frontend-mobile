@@ -1,21 +1,22 @@
 <script setup lang="ts">
 import OperationNotice from '../../components/OperationNotice.vue';
-import { onUnmounted, ref, watch } from 'vue';
-import { onHide, onShow, onLoad } from '@dcloudio/uni-app';
+import { ref } from 'vue';
+import { onLoad } from '@dcloudio/uni-app';
 import ScanInput from '../../components/ScanInput.vue';
+import { useScanPageLifecycle } from '../../composables/useScanPageLifecycle';
 import { useKeyboardScanner } from '../../composables/useKeyboardScanner';
 import { usePdaScanner } from '../../composables/usePdaScanner';
 import { useLogisticsCreation } from '../../composables/useLogisticsCreation';
 import { locationPath } from '../../services/logistics';
 import LocationCascade from '../../components/LocationCascade.vue';
 
-const { options, destination, candidates, choosing, busy, disabled, canSubmit, canReturn, returnUnavailableReason, notice, notify, clear, pause, resume, scan, openChoice, closeChoice, choose, submit, returnToWarehouse } = useLogisticsCreation();
+const flow = useLogisticsCreation();
+const { options, destination, candidates, choosing, busy, disabled, canSubmit, canReturn, returnUnavailableReason, notice, notify, clear, scan, openChoice, closeChoice, choose, submit, returnToWarehouse } = flow;
 const contentStateNames = { UNKNOWN: '未确认', EMPTY: '已确认空载', LOADED: '已确认非空' };
 const input = ref('');
-let active = false;
-let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+const isActive = useScanPageLifecycle(flow, input);
 async function handleScan(value: string) {
-  if (!active || disabled.value) return;
+  if (!isActive() || disabled.value) return;
   input.value = '';
   await scan(value);
 }
@@ -28,22 +29,6 @@ onLoad((query) => {
   }
 });
 function goBack() { if (!busy.value) uni.navigateBack(); }
-onShow(() => { active = true; resume(); });
-onHide(() => {
-  active = false;
-  pause();
-  input.value = '';
-  resetKeyboard();
-});
-watch(notice, (value) => {
-  clearTimeout(noticeTimer);
-  if (value) noticeTimer = setTimeout(() => { notice.value = null; }, value.error ? 6500 : 2500);
-});
-onUnmounted(() => {
-  active = false;
-  clearTimeout(noticeTimer);
-  pause();
-});
 </script>
 
 <template>

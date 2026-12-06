@@ -211,19 +211,19 @@ describe('shipping 2026-10-12.1', () => {
     vi.spyOn(api, 'submit').mockImplementation(async input => ({ ...receipt(input), canCreateLogisticsTask: false }));
     const flow = useShipping(); await flow.scan('CAR-1'); await flow.submit(); expect(flow.shipped.value).toBeNull(); expect(flow.object.value).toBeNull();
   });
-  it('drops late detail and receipt responses when hidden and restores an empty active view', async () => {
+  it('drops late detail and receipt responses when leaving and restores an empty active view', async () => {
     const data = snapshot('VEHICLE'); const get = vi.spyOn(api, 'getObject').mockResolvedValue(data);
     let resolveDetail!: (value: Awaited<ReturnType<typeof api.getMaterials>>) => void;
     vi.spyOn(api, 'getMaterials').mockReturnValue(new Promise(done => { resolveDetail = done; }));
-    const flow = useShipping(); await flow.scan('CAR-1'); const detail = flow.openMaterials('BOX-1'); flow.pause();
+    let flow = useShipping(); await flow.scan('CAR-1'); const detail = flow.openMaterials('BOX-1'); flow.dispose();
     resolveDetail({ box: { containerType: 'BOX', containerCode: 'BOX-1', version: 7 }, sourceSystem: 'WMS', materials: data.boxes[0].materials, totalQuantity: 1 });
     await detail; expect(flow.detail.value).toBeNull(); await flow.scan('CAR-1'); expect(get).toHaveBeenCalledOnce();
-    flow.resume(); await flow.scan('CAR-1'); let resolveReceipt!: (value: ShippingReceipt) => void;
+    flow = useShipping(); flow.resume(); await flow.scan('CAR-1'); let resolveReceipt!: (value: ShippingReceipt) => void;
     const submit = vi.spyOn(api, 'submit').mockReturnValue(new Promise(done => { resolveReceipt = done; }));
-    const pending = flow.submit(); flow.pause(); resolveReceipt(receipt(submit.mock.lastCall![0])); await pending;
+    const pending = flow.submit(); flow.dispose(); resolveReceipt(receipt(submit.mock.lastCall![0])); await pending;
     expect(flow.shipped.value).toBeNull(); expect(flow.object.value).toBeNull(); expect(flow.notice.value).toBeNull();
   });
-  it('renders optional batch and physical content, clears hidden fields, and uses a fresh query after showing again', async () => {
+  it('renders optional batch and physical content, keeps the scanned object on wake, and accepts another scan', async () => {
     const data = snapshot(); data.object.contentState = 'UNKNOWN'; const get = vi.spyOn(api, 'getObject').mockResolvedValue(data);
     const wrapper = mount(ShippingPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } }); hooks.show.forEach(fn => fn()); await flushPromises();
     wrapper.findComponent(ScanInput).vm.$emit('scan', 'BOX-1'); await flushPromises();
@@ -231,11 +231,11 @@ describe('shipping 2026-10-12.1', () => {
     expect(wrapper.get('.material-sub').text()).toBe('MAT-1'); expect(wrapper.get('.material-quantity').text()).toBe('1');
     expect(wrapper.get('.shipping-scope').text()).toContain('不按状态或申请号隔离');
     expect(wrapper.get('.shipping-scope').text()).toContain('可能影响同箱其他申请');
-    hooks.hide.forEach(fn => fn()); await flushPromises(); expect(wrapper.find('.object-card').exists()).toBe(false);
+    hooks.hide.forEach(fn => fn()); await flushPromises(); expect(wrapper.get('.object-card').text()).toContain('BOX-1');
     hooks.show.forEach(fn => fn()); wrapper.findComponent(ScanInput).vm.$emit('scan', 'BOX-1'); await flushPromises(); expect(get).toHaveBeenCalledTimes(2);
     wrapper.unmount();
   });
-  it('retains the completed shipping question on navigation failure without resubmitting and protects late callbacks after hide', async () => {
+  it('retains the completed shipping question on navigation failure without resubmitting and allows retry after a navigation failure during sleep', async () => {
     vi.spyOn(api, 'getObject').mockResolvedValue(snapshot('VEHICLE', true)); const submit = vi.spyOn(api, 'submit').mockImplementation(async input => receipt(input));
     const navigate = vi.fn(); vi.stubGlobal('uni', { ...uni, navigateTo: navigate });
     const wrapper = mount(ShippingPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } }); hooks.show.forEach(fn => fn());
@@ -245,9 +245,14 @@ describe('shipping 2026-10-12.1', () => {
     expect(first.url).toContain('scanCode=CAR-1&shippingNo=SHIP-1'); first.fail(); first.complete(); await flushPromises();
     expect(wrapper.find('[aria-label="是否创建物流任务"]').exists()).toBe(true); expect(wrapper.text()).toContain('成品发货已完成');
     await wrapper.get('.modal-actions .primary').trigger('tap'); expect(navigate).toHaveBeenCalledTimes(2); expect(submit).toHaveBeenCalledOnce();
-    const late = navigate.mock.lastCall![0] as { fail: () => void; complete: () => void }; hooks.hide.forEach(fn => fn()); hooks.show.forEach(fn => fn());
-    late.fail(); late.complete(); await flushPromises(); expect(wrapper.find('[aria-label="是否创建物流任务"]').exists()).toBe(false);
-    expect(wrapper.text()).not.toContain('无法打开物流任务页面'); wrapper.unmount();
+    const late = navigate.mock.lastCall![0] as { fail: () => void; complete: () => void }; hooks.hide.forEach(fn => fn()); late.fail(); late.complete(); hooks.show.forEach(fn => fn());
+    await flushPromises(); expect(wrapper.get('[aria-label="是否创建物流任务"]').text()).toContain('是否创建物流任务');
+    expect(wrapper.text()).toContain('无法打开物流任务页面');
+    await wrapper.get('.modal-actions .primary').trigger('tap');
+    const success = navigate.mock.lastCall![0] as { success: () => void; complete: () => void };
+    hooks.hide.forEach(fn => fn()); success.success(); success.complete(); hooks.show.forEach(fn => fn()); await flushPromises();
+    expect(wrapper.find('[aria-label="是否创建物流任务"]').exists()).toBe(false); expect(submit).toHaveBeenCalledOnce();
+    wrapper.unmount();
   });
   it('URI-encodes the handoff and releases navigation state on success without creating a task itself', async () => {
     const data = snapshot('VEHICLE', true); data.object.containerCode = 'CAR / 中文?';

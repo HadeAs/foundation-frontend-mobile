@@ -45,17 +45,18 @@ export function usePanelPacking() {
     notice.value = null;
     busy.value = false;
   }
-  function pause() { active = false; clear(); }
+  function pause() { active = false; }
   function resume() { active = true; }
+  function dispose() { active = false; clear(); }
   async function run(action: (current: () => boolean) => Promise<void>) {
     if (busy.value || !active) return;
     busy.value = true;
     notice.value = null;
     const id = generation;
     try {
-      await action(() => active && id === generation);
+      await action(() => id === generation);
     } catch (error) {
-      if (active && id === generation) notify(error instanceof Error ? error.message : '操作失败，请重试', true);
+      if (id === generation) notify(error instanceof Error ? error.message : '操作失败，请重试', true);
     } finally {
       if (id === generation) busy.value = false;
     }
@@ -98,7 +99,7 @@ export function usePanelPacking() {
     });
   }
   function keepBindings() {
-    if (busy.value || !review.value) return;
+    if (!active || busy.value || !review.value) return;
     box.value = review.value;
     review.value = null;
     if (!canStage.value) notify('当前箱使用数量绑箱，请先一键解绑后再扫码绑箱', true);
@@ -154,9 +155,9 @@ export function usePanelPacking() {
     });
   }
   function remove(panelCode: string) {
-    if (!disabled.value) pending.value = pending.value.filter((item) => item.panelCode !== panelCode);
+    if (active && !disabled.value) pending.value = pending.value.filter((item) => item.panelCode !== panelCode);
   }
-  function cancelMixed() { if (!busy.value) { mixed.value = null; attempt = null; } }
+  function cancelMixed() { if (active && !busy.value) { mixed.value = null; attempt = null; } }
   async function send(input: BindInput) {
     attempt = input;
     await run(async (current) => {
@@ -198,6 +199,6 @@ export function usePanelPacking() {
     const same = attempt?.options.confirmMixed === true && attempt.options.confirmationToken === confirmation.confirmationToken;
     await send(same ? attempt! : { ...input, options: { requestId: requestId(), confirmMixed: true, confirmationToken: confirmation.confirmationToken } });
   }
-  return { box, review, pending, mixed, busy, disabled, notice, canStage, canJoint, canSubmit, notify, clear, pause, resume,
+  return { box, review, pending, mixed, busy, disabled, notice, canStage, canJoint, canSubmit, notify, clear, pause, resume, dispose,
     scan, keepBindings, unbindAll, getJoint, remove, submit, cancelMixed, continueMixed };
 }

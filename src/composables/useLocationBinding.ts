@@ -90,13 +90,14 @@ export function useLocationBinding() {
     generation++; location.value = null; pending.value = null; confirmation.value = false; confirmingTasks.value = false;
     busy.value = false; stale.value = false; notice.value = null; attempt = null;
   }
-  function pause() { active = false; clear(); }
-  function resume() { active = true; restore(); }
+  function pause() { active = false; }
+  function dispose() { active = false; clear(); }
+  function resume() { active = true; if (!busy.value) restore(); }
   async function run(action: (current: () => boolean) => Promise<void>) {
     if (busy.value || !active) return;
     const id = generation; busy.value = true; notice.value = null;
-    try { await action(() => active && id === generation); }
-    catch (error) { if (active && id === generation) notify(error instanceof Error ? error.message : '请求失败，请重试', true); }
+    try { await action(() => id === generation); }
+    catch (error) { if (id === generation) notify(error instanceof Error ? error.message : '请求失败，请重试', true); }
     finally { if (id === generation) busy.value = false; }
   }
   function operation(value: LocationContainers, target: LocationContainer): LocationOperation {
@@ -131,7 +132,7 @@ export function useLocationBinding() {
     if (!active || !canRequestUnbind.value) return;
     notice.value = null; confirmingTasks.value = relatedTasks.value.length > 0; confirmation.value = true;
   }
-  function cancel() { if (!busy.value) { confirmation.value = false; confirmingTasks.value = false; } }
+  function cancel() { if (active && !busy.value) { confirmation.value = false; confirmingTasks.value = false; } }
   function applyCancellation(record: CancellationAttempt, result: CancellationResult, query: boolean) {
     if (!result || result.requestId !== record.input.requestId || result.taskId !== record.taskId || result.taskNo !== record.taskNo ||
       !(query ? ['ACCEPTED', 'CANCELLED', 'FAILED', 'UNKNOWN'] : ['ACCEPTED', 'CANCELLED']).includes(result.cancelStatus) ||
@@ -185,6 +186,7 @@ export function useLocationBinding() {
     const context = operation(before, before.container!);
     await run(async current => {
       for (const task of targets) {
+        if (!active) break;
         const input = { requestId: requestId(), version: task.version, unbindContext: context };
         records.value.push({ taskId: task.taskId, taskNo: task.taskNo, input, status: 'UNKNOWN', reason: '取消请求待核实' });
         const record = records.value[records.value.length - 1];
@@ -230,5 +232,5 @@ export function useLocationBinding() {
     });
   }
   return { location, pending, container, confirmation, confirmingTasks, busy, disabled, scanDisabled, canBind, canUnbind, canRequestUnbind, canCancelTasks,
-    relatedTasks, cancellationRecords, notice, notify, clear, pause, resume, scan, requestUnbind, cancel, submit, verifyAndRefresh };
+    relatedTasks, cancellationRecords, notice, notify, clear, pause, resume, dispose, scan, requestUnbind, cancel, submit, verifyAndRefresh };
 }

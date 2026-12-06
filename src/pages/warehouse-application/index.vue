@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import OperationNotice from '../../components/OperationNotice.vue';
 import PendingSubmission from '../../components/PendingSubmission.vue';
-import { computed, onUnmounted, ref, watch } from 'vue';
-import { onBackPress, onHide, onShow } from '@dcloudio/uni-app';
+import { computed, ref, watch } from 'vue';
+import { onBackPress } from '@dcloudio/uni-app';
 import ScanInput from '../../components/ScanInput.vue';
+import { useScanPageLifecycle } from '../../composables/useScanPageLifecycle';
 import { useKeyboardScanner } from '../../composables/useKeyboardScanner';
 import { usePdaScanner } from '../../composables/usePdaScanner';
 import { useWarehouseApplication } from '../../composables/useWarehouseApplication';
 import type { MaterialLine } from '../../services/vehicleLoading';
 import MaterialRows from '../../components/MaterialRows.vue';
 
-const { pending, storageError, object, orders, busy, writing, disabled, canSubmit, notice, notify, clear, pause, resume, scan, submit } = useWarehouseApplication();
+const flow = useWarehouseApplication();
+const { pending, storageError, object, orders, busy, writing, disabled, canSubmit, notice, notify, clear, resume, scan, submit } = flow;
 const contentStateNames = { UNKNOWN: '未确认', EMPTY: '已确认空载', LOADED: '已确认非空' };
 const input = ref('');
 const expanded = ref<string[]>([]);
@@ -31,10 +33,9 @@ function toggleBox(code: string) {
   expanded.value = expanded.value.includes(code) ? expanded.value.filter(item => item !== code) : [...expanded.value, code];
 }
 watch(object, () => { expanded.value = []; selection.value = null; }, { flush: 'sync' });
-let active = false;
-let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+const isActive = useScanPageLifecycle(flow, input);
 async function handleScan(value: string) {
-  if (!active || scanDisabled.value) return;
+  if (!isActive() || scanDisabled.value) return;
   input.value = '';
   await scan(value);
 }
@@ -45,21 +46,6 @@ function goBack() { if (!busy.value) uni.navigateBack(); }
 onBackPress(() => {
   if (selection.value) { selection.value = null; return true; }
   return busy.value;
-});
-onShow(() => { active = true; resume(); });
-onHide(() => {
-  active = false;
-  pause(); input.value = '';
-  resetKeyboard();
-});
-watch(notice, (value) => {
-  clearTimeout(noticeTimer);
-  if (value) noticeTimer = setTimeout(() => { notice.value = null; }, value.error ? 6500 : 2500);
-});
-onUnmounted(() => {
-  active = false;
-  clearTimeout(noticeTimer);
-  pause();
 });
 </script>
 

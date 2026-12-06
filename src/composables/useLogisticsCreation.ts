@@ -27,7 +27,8 @@ export function useLogisticsCreation() {
   let attempt: CreateLogisticsRequest | ReturnLogisticsRequest | null = null;
   function notify(text: string, error = false) { notice.value = { text, error }; }
   function clear() { generation++; options.value = null; destination.value = null; choosing.value = false; busy.value = false; shippingNo = undefined; notice.value = null; attempt = null; }
-  function pause() { active = false; clear(); }
+  function pause() { active = false; }
+  function dispose() { active = false; clear(); }
   function resume() { active = true; }
   const validText = (v: unknown): v is string => typeof v === 'string' && !!v.trim() && v.length <= 128;
   const validReason = (v: unknown): v is string => typeof v === 'string' && !!v.trim() && v.length <= 500;
@@ -47,8 +48,8 @@ export function useLogisticsCreation() {
     if (busy.value || !active) return;
     const id = generation;
     busy.value = true; notice.value = null;
-    try { await action(() => active && id === generation); }
-    catch (error) { if (active && id === generation) notify(error instanceof Error ? error.message : '请求失败，请重试', true); }
+    try { await action(() => id === generation); }
+    catch (error) { if (id === generation) notify(error instanceof Error ? error.message : '请求失败，请重试', true); }
     finally { if (id === generation) busy.value = false; }
   }
   async function scan(raw: string, sourceShippingNo?: string) {
@@ -140,5 +141,5 @@ export function useLogisticsCreation() {
       version: source.object.version, vendor: source.vendor, taskType: source.taskType,
       originLocationCode: source.origin.locationCode, destinationMode: 'RETURN_LINE_SIDE' }, '回库任务');
   }
-  return { options, destination, candidates, choosing, busy, disabled, notice, canSubmit, canReturn, returnUnavailableReason, notify, clear, pause, resume, scan, openChoice, closeChoice, choose, submit, returnToWarehouse };
+  return { options, destination, candidates, choosing, busy, disabled, notice, canSubmit, canReturn, returnUnavailableReason, notify, clear, pause, resume, dispose, scan, openChoice, closeChoice, choose, submit, returnToWarehouse };
 }

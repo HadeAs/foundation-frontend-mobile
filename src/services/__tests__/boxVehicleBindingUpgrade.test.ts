@@ -151,20 +151,20 @@ describe('box vehicle binding 2026-10-12.1', () => {
     await flow.unbindAll(); expect(unbind).toHaveBeenCalledOnce(); expect(unbind.mock.calls[0][0]).not.toHaveProperty('items'); expect(flow.vehicle.value?.bindingCount).toBe(0);
   });
   it('invalidates hidden scans including invalid input and ignores late candidate responses', async () => {
-    const flow = await ready(false); flow.remove('BOX-NEW'); let resolve!: (value: DirectBoxCandidate) => void;
+    let flow = await ready(false); flow.remove('BOX-NEW'); let resolve!: (value: DirectBoxCandidate) => void;
     vi.mocked(api.getBox).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
-    const work = flow.scan('BOX-NEW'); flow.pause(); await flow.scan(''); await flow.scan('CAR-1'); flow.keepBindings(); flow.chooseRebind(true);
-    expect(flow.notice.value).toBeNull(); expect(api.getVehicle).toHaveBeenCalledOnce(); flow.resume(); resolve(candidate()); await work;
+    const work = flow.scan('BOX-NEW'); flow.dispose(); await flow.scan(''); await flow.scan('CAR-1'); flow.keepBindings(); flow.chooseRebind(true);
+    expect(flow.notice.value).toBeNull(); expect(api.getVehicle).toHaveBeenCalledOnce(); flow = useBoxVehicleBinding(); flow.resume(); resolve(candidate()); await work;
     expect(flow.vehicle.value).toBeNull(); expect(flow.pending.value).toEqual([]); expect(flow.rebind.value).toBeNull();
   });
-  it('ignores late one-click unbind success after hiding the page', async () => {
+  it('ignores late one-click unbind success after leaving the page', async () => {
     vi.spyOn(api, 'getVehicle').mockResolvedValue(vehicle()); const flow = useBoxVehicleBinding(); await flow.scan('CAR-1');
     let resolve!: (value: DirectBindingReceipt) => void; const unbind = vi.spyOn(api, 'unbindAll').mockImplementation(() => new Promise(done => { resolve = done; }));
-    const work = flow.unbindAll(); await flow.unbindAll(); expect(unbind).toHaveBeenCalledOnce(); flow.pause();
+    const work = flow.unbindAll(); await flow.unbindAll(); expect(unbind).toHaveBeenCalledOnce(); flow.dispose();
     resolve({ ...vehicle(false), requestId: unbind.mock.calls[0][0].requestId, vehicle: { ...vehicle().vehicle, version: 4 } }); await work;
     expect(flow.vehicle.value).toBeNull(); expect(flow.review.value).toBeNull(); expect(flow.notice.value).toBeNull();
   });
-  it('keeps readonly and pending row structure uniform, disables empty scrolling and resets on hide', async () => {
+  it('keeps readonly and pending row structure uniform, disables empty scrolling and retains rows on wake', async () => {
     vi.spyOn(api, 'getVehicle').mockResolvedValue(vehicle()); vi.spyOn(api, 'getBox').mockResolvedValue(candidate());
     const wrapper = mount(BindingPage, { global: { stubs: { 'scroll-view': { name: 'ScrollView', props: ['scrollY'], template: '<div><slot /></div>' } } } });
     try {
@@ -176,8 +176,10 @@ describe('box vehicle binding 2026-10-12.1', () => {
       expect(wrapper.findAll('.box-row')).toHaveLength(2); expect(wrapper.findAll('.delete')).toHaveLength(1); expect(scroll().props('scrollY')).toBe(true);
       expect(wrapper.text()).not.toContain('待换绑'); expect(wrapper.text()).not.toContain('实际内容'); expect(wrapper.text()).not.toContain('批次');
       await wrapper.get('.delete').trigger('tap'); expect(wrapper.findAll('.box-row')).toHaveLength(1); expect(wrapper.get('.footer .primary').attributes('disabled')).toBeDefined();
-      hooks.hide.forEach(hide => hide()); await wrapper.vm.$nextTick(); expect(wrapper.findAll('.box-row')).toEqual([]); expect(scroll().props('scrollY')).toBe(false);
-      vi.mocked(api.getVehicle).mockResolvedValue(vehicle(false)); hooks.show.forEach(show => show());
+      hooks.hide.forEach(hide => hide()); hooks.show.forEach(show => show()); await wrapper.vm.$nextTick();
+      expect(wrapper.findAll('.box-row')).toHaveLength(1); expect(wrapper.findAll('.delete')).toHaveLength(0);
+      await wrapper.findAll('.footer button')[0].trigger('tap');
+      vi.mocked(api.getVehicle).mockResolvedValue(vehicle(false));
       wrapper.getComponent(ScanInput).vm.$emit('scan', 'CAR-1'); await vi.dynamicImportSettled(); expect(scroll().props('scrollY')).toBe(false);
     } finally { wrapper.unmount(); }
   });

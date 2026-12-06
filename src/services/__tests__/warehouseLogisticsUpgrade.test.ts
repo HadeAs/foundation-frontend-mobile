@@ -127,14 +127,14 @@ describe('warehouse logistics 2026-10-12.1', () => {
     const flow = useWarehouseLogistics(); await flow.scan('CAR-1'); await flow.submit(); await flow.submit(); expect(create).toHaveBeenCalledOnce();
     expect(flow.options.value).toBeNull(); expect(flow.notice.value?.text).toContain('创建成功，任务编号：WH-1');
   });
-  it('discards hidden scan/detail/create responses and never restores or sends a hidden write', async () => {
+  it('discards obsolete scan/detail/create responses and never restores or sends a hidden write', async () => {
     let resolve!: (data: WarehouseLogisticsOptions) => void; const get = vi.spyOn(api, 'getOptions').mockReturnValueOnce(new Promise(done => { resolve = done; }));
-    const flow = useWarehouseLogistics(); const scan = flow.scan('CAR-1'); flow.pause(); resolve(snapshot()); await scan; await flow.scan('CAR-1'); expect(get).toHaveBeenCalledOnce();
-    flow.resume(); get.mockResolvedValue(snapshot()); await flow.scan('CAR-1'); let resolveDetail!: (data: BoxMaterials) => void;
+    let flow = useWarehouseLogistics(); const scan = flow.scan('CAR-1'); flow.dispose(); resolve(snapshot()); await scan; await flow.scan('CAR-1'); expect(get).toHaveBeenCalledOnce();
+    flow = useWarehouseLogistics(); flow.resume(); get.mockResolvedValue(snapshot()); await flow.scan('CAR-1'); let resolveDetail!: (data: BoxMaterials) => void;
     vi.spyOn(api, 'getMaterials').mockReturnValueOnce(new Promise(done => { resolveDetail = done; })); const detail = flow.openMaterials('BOX-1');
-    flow.pause(); flow.resume(); resolveDetail(materials()); await detail; expect(flow.detail.value).toBeNull();
+    flow.dispose(); flow = useWarehouseLogistics(); flow.resume(); resolveDetail(materials()); await detail; expect(flow.detail.value).toBeNull();
     await flow.scan('CAR-1'); let resolveTask!: (data: TaskCreationResponse) => void; const create = vi.spyOn(api, 'create').mockReturnValueOnce(new Promise(done => { resolveTask = done; }));
-    const submit = flow.submit(); flow.pause(); flow.resume(); resolveTask(receipt(create.mock.lastCall![0])); await submit;
+    const submit = flow.submit(); flow.dispose(); flow = useWarehouseLogistics(); flow.resume(); resolveTask(receipt(create.mock.lastCall![0])); await submit;
     expect(flow.notice.value).toBeNull(); expect(flow.options.value).toBeNull(); await flow.submit(); expect(create).toHaveBeenCalledOnce();
   });
   it('renders content and optional batches, blocks modal background clear and hidden scanner events', async () => {
@@ -145,7 +145,10 @@ describe('warehouse logistics 2026-10-12.1', () => {
     await wrapper.get('.footer button').trigger('tap'); expect(wrapper.find('.detail-modal').exists()).toBe(true); await wrapper.get('.detail-footer button').trigger('tap');
     await wrapper.get('.choice').trigger('tap'); await wrapper.get('.footer button').trigger('tap'); expect(wrapper.find('.cascade-modal').exists()).toBe(true);
     hooks.hide.forEach(fn => fn()); await flushPromises(); wrapper.findComponent(ScanInput).vm.$emit('scan', 'SOURCE-1'); await flushPromises(); expect(get).toHaveBeenCalledOnce();
-    expect(wrapper.find('.choice').exists()).toBe(false); hooks.show.forEach(fn => fn()); wrapper.findComponent(ScanInput).vm.$emit('scan', 'SOURCE-1'); await flushPromises();
+    expect(wrapper.find('.choice').exists()).toBe(true); hooks.show.forEach(fn => fn()); await flushPromises();
+    expect(wrapper.find('.cascade-modal').exists()).toBe(true);
+    await wrapper.get('.cascade-modal .actions button').trigger('tap');
+    wrapper.findComponent(ScanInput).vm.$emit('scan', 'SOURCE-1'); await flushPromises();
     expect(get).toHaveBeenCalledTimes(2); wrapper.unmount();
   });
 });

@@ -33,14 +33,15 @@ export function useBoxVehicleUnbinding() {
     generation++; vehicle.value = null; selected.value = []; confirmation.value = null;
     busy.value = false; notice.value = null; attempt = null;
   }
-  function pause() { active = false; clear(); }
+  function pause() { active = false; }
+  function dispose() { active = false; clear(); }
   function resume() { active = true; }
   async function run(action: (current: () => boolean) => Promise<void>) {
     if (busy.value || !active) return;
     const id = generation;
     busy.value = true; notice.value = null;
-    try { await action(() => active && id === generation); }
-    catch (error) { if (active && id === generation) notify(error instanceof Error ? error.message : '请求失败，请重试', true); }
+    try { await action(() => id === generation); }
+    catch (error) { if (id === generation) notify(error instanceof Error ? error.message : '请求失败，请重试', true); }
     finally { if (id === generation) busy.value = false; }
   }
   function toggle(id: string) {
@@ -71,7 +72,7 @@ export function useBoxVehicleUnbinding() {
     if (!active || (mode === 'all' ? !canUnbindAll.value : !canUnbindSelected.value)) return;
     confirmation.value = mode;
   }
-  function cancel() { if (!busy.value) confirmation.value = null; }
+  function cancel() { if (active && !busy.value) confirmation.value = null; }
   async function submit() {
     if (!active || !confirmation.value || !vehicle.value || busy.value) return;
     const mode = confirmation.value;
@@ -104,5 +105,5 @@ export function useBoxVehicleUnbinding() {
     });
   }
   return { vehicle, bindings, selected, confirmation, busy, disabled, notice, canUnbindAll, canUnbindSelected, confirmCount,
-    notify, clear, pause, resume, scan, toggle, requestUnbind, cancel, submit };
+    notify, clear, pause, resume, dispose, scan, toggle, requestUnbind, cancel, submit };
 }

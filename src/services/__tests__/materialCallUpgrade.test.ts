@@ -159,16 +159,26 @@ describe('manual material call 2026-10-12.1', () => {
     submit.mockImplementation(async request => receipt(request)); await flow.check();
     expect(submit.mock.lastCall![0]).toEqual(input); expect(flow.attempt.value).toBeNull(); expect(storage.get(key())).toBeNull();
   });
-  it('blocks hidden scans, queries, toggles and retries without restoring stale UI, and records a late complete result', async () => {
+  it('preserves an edited order, the last queried list and checked boxes independently on wake', async () => {
+    const flow = await ready();
+    flow.order.value = 'MO-2';
+    flow.pause(); await flow.query(); flow.toggle('BOX-2'); await flow.resume();
+    expect(flow.location.value?.location.locationCode).toBe('DEST');
+    expect(flow.order.value).toBe('MO-2'); expect(flow.result.value?.orderNo).toBe('MO-1');
+    expect(flow.selected.value).toEqual(['BOX-1']); expect(flow.canSubmit.value).toBe(false);
+    expect(api.getBoxes).toHaveBeenCalledOnce();
+    await flow.query(); expect(flow.result.value?.orderNo).toBe('MO-2'); expect(flow.selected.value).toEqual([]);
+  });
+  it('blocks hidden scans, queries, toggles and retries during sleep, and applies a late complete result', async () => {
     const flow = await ready(); let resolve!: (value: MaterialCallReceipt) => void;
     const submit = vi.spyOn(api, 'submit').mockImplementation(() => new Promise(done => { resolve = done; }));
     const pending = flow.submit(); const input = submit.mock.lastCall![0]; flow.pause();
     const get = vi.mocked(api.getLocation); get.mockClear(); const query = vi.mocked(api.getBoxes); query.mockClear();
     await flow.scan('DEST'); await flow.query(); flow.toggle('BOX-1'); await flow.check(); flow.notify('隐藏提示', true);
     expect(get).not.toHaveBeenCalled(); expect(query).not.toHaveBeenCalled(); expect(submit).toHaveBeenCalledOnce();
-    expect(flow.location.value).toBeNull(); expect(flow.notice.value).toBeNull(); expect(flow.canQuery.value).toBe(false);
+    expect(flow.location.value?.location.locationCode).toBe(input.destinationLocationCode); expect(flow.notice.value).toBeNull(); expect(flow.canQuery.value).toBe(false);
     resolve(receipt(input)); await pending; expect(flow.attempt.value).toBeNull(); expect(storage.get(key())).toBeNull();
-    expect(flow.location.value).toBeNull(); expect(flow.notice.value).toBeNull();
+    await flow.resume(); expect(flow.location.value).toBeNull(); expect(flow.notice.value?.text).toContain('叫料成功');
   });
   it('does not overlap a manual recovery with a still-running original request after returning to the page', async () => {
     const flow = await ready(); let resolve!: (value: MaterialCallReceipt) => void;

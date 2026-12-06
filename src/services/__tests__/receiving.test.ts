@@ -191,7 +191,7 @@ describe('receiving', () => {
     const detail = flow.openMaterials(flow.result.value!.boxes[0].boxCode); flow.clear(); await finish(detail);
     expect(flow.detail.value).toBeNull();
     await finish(flow.scan('CAR-RECEIVE'));
-    const submit = flow.submit(); flow.pause(); await finish(submit);
+    const submit = flow.submit(); flow.dispose(); await finish(submit);
     expect(flow.result.value).toBeNull(); expect(flow.notice.value).toBeNull();
   });
   it('scopes WMS cleanup, replays identical requests and rejects UUID reuse for a different action', async () => {

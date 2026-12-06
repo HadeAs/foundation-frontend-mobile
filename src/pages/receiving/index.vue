@@ -2,21 +2,23 @@
 import ReceivingVehicleRelease from '../../components/ReceivingVehicleRelease.vue';
 import OperationNotice from '../../components/OperationNotice.vue';
 import PendingSubmission from '../../components/PendingSubmission.vue';
-import { computed, onUnmounted, ref, watch } from 'vue';
-import { onBackPress, onHide, onLoad, onShow } from '@dcloudio/uni-app';
+import { computed, ref } from 'vue';
+import { onBackPress, onLoad } from '@dcloudio/uni-app';
 import ScanInput from '../../components/ScanInput.vue';
+import { useScanPageLifecycle } from '../../composables/useScanPageLifecycle';
 import { useKeyboardScanner } from '../../composables/useKeyboardScanner';
 import { usePdaScanner } from '../../composables/usePdaScanner';
 import { useReceiving } from '../../composables/useReceiving';
 import MaterialRows from '../../components/MaterialRows.vue';
 
-const { release, pending, pendingConfirmation, storageError, result: object, materials, detail, confirmingClear, unresolvedCode, remark, busy, disabled, canReceive, canClearWms, notice, notify, clear, pause, resume, scan, openMaterials, closeMaterials, askClearWms, cancelClearWms, submit } = useReceiving();
+const flow = useReceiving();
+const { release, pending, pendingConfirmation, storageError, result: object, materials, detail, confirmingClear, unresolvedCode, remark, busy, disabled, canReceive, canClearWms, notice, notify, clear, resume, scan, openMaterials, closeMaterials, askClearWms, cancelClearWms, submit } = flow;
 const displayedPending = computed(() => pendingConfirmation.value || pending.value);
 const direct = computed(() => !!(object.value?.task?.applicationId || pendingConfirmation.value?.input.applicationId));
 const location = computed(() => object.value?.task?.location ?? (direct.value ? object.value?.object.location : undefined));
 const contentStateNames = { UNKNOWN: '未确认', EMPTY: '已确认空载', LOADED: '已确认非空' };
 const input = ref('');
-let active = false;
+const isActive = useScanPageLifecycle(flow, input);
 let listScanCode = '';
 onLoad(query => {
   if (typeof query?.applicationId === 'string' && typeof query.scanCode === 'string') {
@@ -29,9 +31,8 @@ function selectApplication() {
   if (unresolvedCode.value) uni.redirectTo({ url: `/pages/pending-receiving/index?scanCode=${encodeURIComponent(unresolvedCode.value)}`,
     fail: () => notify('无法打开缴库待接收，请重试', true) });
 }
-let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 async function handleScan(value: string) {
-  if (!active || disabled.value) return;
+  if (!isActive() || disabled.value) return;
   input.value = '';
   const current = object.value;
   const code = value.trim();
@@ -43,21 +44,6 @@ const { reset: resetKeyboard } = useKeyboardScanner(handleScan, disabled);
 function clearPage() { if (!disabled.value) { clear(); input.value = ''; resetKeyboard(); } }
 function goBack() { if (!busy.value) uni.navigateBack(); }
 onBackPress(() => release.writing.value);
-onShow(() => { active = true; resume(); });
-onHide(() => {
-  active = false;
-  pause(); input.value = '';
-  resetKeyboard();
-});
-watch(notice, (value) => {
-  clearTimeout(noticeTimer);
-  if (value) noticeTimer = setTimeout(() => { notice.value = null; }, value.error ? 6500 : 2500);
-});
-onUnmounted(() => {
-  active = false;
-  clearTimeout(noticeTimer);
-  pause();
-});
 </script>
 
 <template>

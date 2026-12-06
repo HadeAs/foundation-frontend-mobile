@@ -1,23 +1,23 @@
 <script setup lang="ts">
 import OperationNotice from '../../components/OperationNotice.vue';
-import { computed, onUnmounted, ref, watch } from 'vue';
-import { onHide, onShow } from '@dcloudio/uni-app';
+import { computed, ref } from 'vue';
 import ScanInput from '../../components/ScanInput.vue';
+import { useScanPageLifecycle } from '../../composables/useScanPageLifecycle';
 import { useKeyboardScanner } from '../../composables/useKeyboardScanner';
 import { usePdaScanner } from '../../composables/usePdaScanner';
 import { useLocationBinding } from '../../composables/useLocationBinding';
 
+const flow = useLocationBinding();
 const { location, container, confirmation, confirmingTasks, busy, disabled, scanDisabled, canBind, canRequestUnbind, canCancelTasks,
-  relatedTasks, cancellationRecords, notice, notify, clear, pause, resume, scan, requestUnbind, cancel, submit, verifyAndRefresh } = useLocationBinding();
+  relatedTasks, cancellationRecords, notice, notify, clear, scan, requestUnbind, cancel, submit, verifyAndRefresh } = flow;
 const input = ref('');
 const placeholder = computed(() => location.value?.occupied ? '请先解绑当前容器' : location.value ? '扫描或输入载具/箱子编码' : '扫描或输入库位编码');
 const locationTypeNames: Record<string, string> = { STORAGE_SLOT: '存储库位', DOCK_POSITION: '接驳位', MACHINE_INLET: '机台入口', MACHINE_OUTLET: '机台出口', CARRIER_PARKING: '载具停放位' };
 const taskStatusNames = { QUEUED: '待派送', DISPATCHING: '派送中', ACCEPTED: '调度已受理', RUNNING: '执行中', COMPLETED: '运输已完成', FAILED: '运输失败', CANCELLED: '运输已取消', UNKNOWN: '运输结果未知' };
 const cancelStatusNames = { ACCEPTED: '取消处理中', CANCELLED: '取消成功', FAILED: '取消失败', UNKNOWN: '取消结果未知' };
-let active = false;
-let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+const isActive = useScanPageLifecycle(flow, input);
 async function handleScan(value: string) {
-  if (!active || scanDisabled.value) return;
+  if (!isActive() || scanDisabled.value) return;
   input.value = '';
   await scan(value);
 }
@@ -25,21 +25,6 @@ usePdaScanner(handleScan);
 const { reset: resetKeyboard } = useKeyboardScanner(handleScan, scanDisabled);
 function clearPage() { if (!disabled.value) { clear(); input.value = ''; resetKeyboard(); } }
 function goBack() { if (!busy.value) uni.navigateBack(); }
-onShow(() => { active = true; resume(); });
-onHide(() => {
-  active = false;
-  pause(); input.value = '';
-  resetKeyboard();
-});
-watch(notice, (value) => {
-  clearTimeout(noticeTimer);
-  if (value) noticeTimer = setTimeout(() => { notice.value = null; }, value.error ? 6500 : 2500);
-});
-onUnmounted(() => {
-  active = false;
-  clearTimeout(noticeTimer);
-  pause();
-});
 </script>
 
 <template>
