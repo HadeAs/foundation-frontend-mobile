@@ -1,10 +1,14 @@
 # 真实接口接入与联调
 
-最后更新：2026-11-27。
+最后更新：2026-12-09。
+
+## 2026-12-09 缴库待接收按箱不予上架
+
+当前契约为 `2026-12-09.not-shelving-box-selection.1`。PDA 用 `GET /receiving/not-shelving/options` 按申请读取剩余箱及其资格。新操作从返回值取 `warehouseRecordBoxId`，按申请分组传入 `boxDetailIds`。单笔和跨申请最多共选 1000 箱，超时重试使用原 UUID 和完整原请求。后端标记为隔离测试通过、尚未部署。[两项契约核对](nari-not-shelving-box-contract-gaps.md)
 
 ## 2026-11-25 接口增量
 
-当前接入契约为 `2026-11-25.receiving-v97.2`。以下路径相对 `/api/v1/business/nari-logistics`。
+该次接入契约为 `2026-11-25.receiving-v97.2`。以下路径相对 `/api/v1/business/nari-logistics`。
 
 - 运输单管理使用 `GET /logistics/tasks/unfinished` 分页查询。列表中的 `cancelEligibility` 和 `resumeEligibility` 不限制点击。确认后调用对应接口，以提交响应为准。继续调用 `POST /logistics/tasks/{taskId}/resume`，结果未知时沿用该操作人、请求 UUID 和原版本核实。
 - 缴库接收和线边入库成功后，确认解绑调用 `POST /receiving/confirm-vehicle-release`。请求使用独立 UUID，`receivingRequestId` 来自原成功写请求，重试继续使用这两个标识。
@@ -36,7 +40,7 @@
 | --- | --- |
 | 缴库接收 | `GET /receiving/tasks` 可返回 `NOT_SHELVED`（全部不予上架）和 `PROCESSED`（一部分已接收，其余不予上架）。两者均已结束。页面显示后端状态名称、实际接收箱数和不可接收原因。申请和旧运输任务两种身份均适用。 |
 | 缴库待接收 | `GET /receiving/pending-tasks` 只分页返回仍有待接收箱的申请。已接收和已不予上架的箱都退出待接收范围，只有实际接收的箱计入 `receivedBoxCount`。 |
-| 不予上架 | 后端提供单申请、批量申请提交和历史列表、固定明细查询。单次处理所选申请的全部剩余箱，原因必填（1～500 字）。批量提交须核对每个申请的最新版本，整批成功或回滚。缴库待接收已接入单笔 `POST /receiving/not-shelving` 和多笔 `POST /receiving/not-shelving/batch`。提交成功后重查第一页。两个历史查询接口暂未接入。 |
+| 不予上架 | 单笔使用 `POST /receiving/not-shelving`，跨申请使用 `POST /receiving/not-shelving/batch`，传入申请版本、所选箱明细 ID 和 1～500 字共用原因。成功后按原条件刷新清单。 |
 | 四楼线边入库 | 新增预期接收分页、固定明细、人工登记和取消登记。按清单提交入库时，`expectedId` 与 `expectedVersion` 成对提交；原扫码方式可同时省略。PDA 已按新版接入箱车混扫及原子批量提交。 |
 
 接收写 WMS 时，后端按已保存的 SAP 凭证填写 `mes_material_list.lCode`。一笔申请对应多张凭证且无法对应物料时，在写入前拒绝。凭证匹配由后端处理，PDA 的确认请求无需增加字段。契约注明该修正尚未部署到生产。

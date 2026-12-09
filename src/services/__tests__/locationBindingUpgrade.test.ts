@@ -35,6 +35,16 @@ async function bindingReady() {
   vi.spyOn(api, 'getContainer').mockResolvedValue({ container: snapshot().container!, eligibility: { allowed: true } });
   await flow.scan('alias'); return flow;
 }
+const destination = snapshot({ location: { locationCode: 'DEST', locationName: '目标缓存位' }, occupied: false, container: undefined, version: 17 });
+const locatedCandidate = { container: { ...snapshot().container!, version: 1, location: snapshot().location },
+  eligibility: { allowed: false, reason: '容器已有库位' } };
+async function originalReady(source = snapshot()) {
+  vi.spyOn(api, 'getLocation').mockImplementation(async code => code === 'DEST' ? destination : source);
+  vi.spyOn(api, 'getContainer').mockResolvedValue(locatedCandidate);
+  const flow = useLocationBinding();
+  await flow.scan('DEST'); await flow.scan('扫描别名');
+  return flow;
+}
 beforeEach(() => {
   hooks.show.length = hooks.hide.length = 0;
   storage.clear(); vi.stubGlobal('uni', { navigateBack: vi.fn(), getStorageSync: (key: string) => storage.get(key) || '',
@@ -48,6 +58,111 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('location binding 2026-10-12.1', () => {
+  it.each([
+    [blocked(), '运输及实物尚未结算'],
+    [snapshot({ relatedTasks: [task()] }), '原库位存在阻塞任务'],
+    [snapshot({ container: { ...snapshot().container!, containerCode: '另一台料车' } }), '原库位绑定关系已变化'],
+    [snapshot({ occupied: false, container: undefined }), '原库位绑定关系已变化'],
+  ] as const)('refuses unsafe original releases and retains both scans (%#)', async (source, reason) => {
+    const flow = await originalReady(source);
+    flow.requestUnbind(); await flow.submit();
+    expect(api.unbind).not.toHaveBeenCalled();
+    expect(cancellationApi.cancel).not.toHaveBeenCalled();
+    expect(flow.notice.value?.text).toContain(reason);
+    expect(flow.location.value).toBe(destination);
+    expect(flow.pending.value).toBe(locatedCandidate.container);
+    expect(flow.canBind.value).toBe(false);
+    expect(flow.confirmation.value).toBe(false);
+  });
+  it('prevents original release with a pending cancellation for that specific occupant', async () => {
+    const previous = await ready(); previous.requestUnbind(); await previous.submit();
+    const flow = await originalReady(); flow.requestUnbind(); await flow.submit();
+    expect(flow.notice.value?.text).toContain('请先核实原库位的取消请求');
+    expect(api.unbind).not.toHaveBeenCalled();
+  });
+  it('requires a rescan when the candidate already occupies the scanned destination', async () => {
+    vi.spyOn(api, 'getLocation').mockResolvedValue(destination);
+    vi.spyOn(api, 'getContainer').mockResolvedValue({ ...locatedCandidate, container: { ...locatedCandidate.container, location: destination.location } });
+    const flow = useLocationBinding(); await flow.scan('DEST'); await flow.scan('扫描别名');
+    expect(flow.scanDisabled.value).toBe(true); expect(flow.canBind.value).toBe(false);
+    expect(flow.canRequestUnbind.value).toBe(false); expect(flow.notice.value?.text).toContain('目标库位占用已变化');
+  });
+  it('uses original versions, rechecks after rejection, and replays an uncertain release with its original UUID', async () => {
+    const flow = await originalReady();
+    const unbind = vi.mocked(api.unbind);
+    unbind.mockRejectedValueOnce(new ApiRequestError('传感器检测到占用', 409));
+    flow.requestUnbind(); await flow.submit();
+    expect(flow.notice.value).toEqual({ text: '传感器检测到占用', error: true });
+    expect(flow.pending.value).toBe(locatedCandidate.container);
+    expect(unbind.mock.calls[0][0]).toEqual(context);
+    unbind.mockImplementationOnce(async (_data, id) => ({ ...receipt(id!), affectedCount: 0 }));
+    vi.mocked(api.getLocation).mockResolvedValueOnce(snapshot({ version: 9 }));
+    flow.requestUnbind(); await flow.submit();
+    expect(flow.notice.value?.text).toContain('回执不完整');
+    expect(unbind.mock.calls[1][0]).toEqual({ ...context, version: 9 });
+    expect(unbind.mock.calls[1][1]).not.toBe(unbind.mock.calls[0][1]);
+    vi.mocked(api.getLocation).mockResolvedValue({ ...destination, version: 18 });
+    vi.mocked(api.getContainer).mockResolvedValue({ container: { ...snapshot().container!, version: 12 }, eligibility: { allowed: true } });
+    flow.requestUnbind(); await flow.submit();
+    expect(unbind.mock.calls[2]).toEqual(unbind.mock.calls[1]);
+    expect(flow.canBind.value).toBe(true);
+    expect(api.bind).not.toHaveBeenCalled();
+    await flow.submit();
+    expect(api.bind).toHaveBeenCalledWith({ ...context, locationCode: 'DEST', version: 18, containerVersion: 12 }, expect.any(String));
+  });
+  it('keeps a confirmed release across wake and refreshes only reads until both scans are eligible', async () => {
+    const flow = await originalReady();
+    vi.mocked(api.getContainer).mockRejectedValueOnce(new Error('连接超时'));
+    flow.requestUnbind(); await flow.submit(); flow.pause(); flow.resume();
+    expect(flow.needsBindingRefresh.value).toBe(true);
+    expect(flow.originalLocation.value).toBeUndefined();
+    expect(flow.notice.value?.text).toContain('原库位已解绑，连接超时');
+    expect(flow.canBind.value).toBe(false);
+    expect(flow.container.value?.containerCode).toBe('CAR-1');
+    expect(flow.location.value).toBe(destination);
+    vi.mocked(api.getLocation).mockResolvedValueOnce({ ...snapshot(), location: destination.location });
+    await flow.retryBindingRefresh();
+    expect(flow.notice.value?.text).toContain('目标库位已被占用');
+    expect(flow.canBind.value).toBe(false);
+    vi.mocked(api.getContainer).mockResolvedValue({ container: snapshot().container!, eligibility: { allowed: false, reason: '容器已停用' } });
+    await flow.retryBindingRefresh();
+    expect(flow.notice.value?.text).toContain('容器已停用');
+    expect(flow.canBind.value).toBe(false);
+    vi.mocked(api.getContainer).mockResolvedValue({ container: snapshot().container!, eligibility: { allowed: true } });
+    await flow.retryBindingRefresh();
+    expect(flow.canBind.value).toBe(true);
+    expect(api.unbind).toHaveBeenCalledOnce();
+    expect(api.bind).not.toHaveBeenCalled();
+  });
+  it('does not submit an original release when its preflight completes after exiting', async () => {
+    const flow = await originalReady(); flow.requestUnbind();
+    const work = flow.submit(); flow.dispose(); await work;
+    expect(api.unbind).not.toHaveBeenCalled(); expect(flow.location.value).toBeNull();
+  });
+  it('shows both location identities, keeps the destination on cancel and failure, and restores the bind button on success', async () => {
+    vi.spyOn(api, 'getLocation').mockImplementation(async code => code === 'DEST' ? destination : snapshot());
+    const candidate = vi.spyOn(api, 'getContainer').mockResolvedValue(locatedCandidate);
+    const wrapper = mount(BindingPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
+    try {
+      hooks.show.forEach(show => show());
+      const scan = wrapper.getComponent(ScanInput);
+      scan.vm.$emit('scan', 'DEST'); await flushPromises();
+      scan.vm.$emit('scan', '扫描别名'); await flushPromises();
+      expect(wrapper.text()).toContain('原库位名称接驳位'); expect(wrapper.text()).toContain('目标缓存位');
+      expect(wrapper.get('.footer .primary').attributes('disabled')).toBeDefined();
+      await wrapper.get('.card-actions button').trigger('tap');
+      expect(wrapper.get('[role="dialog"]').text()).toContain('CAR-1 与原库位 LOC-1 · 接驳位');
+      await wrapper.get('.modal-actions button').trigger('tap'); expect(api.unbind).not.toHaveBeenCalled();
+      vi.mocked(api.unbind).mockRejectedValueOnce(new ApiRequestError('原库位暂不可解绑', 409));
+      await wrapper.get('.card-actions button').trigger('tap'); await wrapper.get('.modal-actions .danger').trigger('tap'); await flushPromises();
+      expect(wrapper.get('[role="alert"]').text()).toBe('原库位暂不可解绑');
+      expect(wrapper.text()).toContain('CAR-1'); expect(wrapper.text()).toContain('目标缓存位');
+      candidate.mockResolvedValue({ container: snapshot().container!, eligibility: { allowed: true } });
+      await wrapper.get('.card-actions button').trigger('tap'); await wrapper.get('.modal-actions .danger').trigger('tap'); await flushPromises();
+      expect(wrapper.find('.card-actions button').exists()).toBe(false); expect(wrapper.text()).not.toContain('原库位编码');
+      expect(wrapper.text()).toContain('待绑定'); expect(wrapper.get('.footer .primary').attributes('disabled')).toBeUndefined();
+    } finally { wrapper.unmount(); }
+  });
   it('uses independent unbind eligibility instead of the binding qualification', async () => {
     const value = snapshot(); value.eligibility = { allowed: false, reason: '已占用，不能绑定' };
     vi.spyOn(api, 'getLocation').mockResolvedValue(value); const flow = useLocationBinding(); await flow.scan('LOC-1');

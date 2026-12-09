@@ -109,6 +109,37 @@ const receiving = (version = 7): ReceivingResult => ({ object: snapshot().object
   task: { taskId: '101', taskNo: 'WL-1', version, object: snapshot().object, status: 'PENDING', statusName: '待接收', createdTime: time,
     totalBoxCount: 1, receivedBoxCount: 0, eligibility: { allowed: true } } });
 
+it('enables partial not-shelving from the vehicle picker and submits only the selected detail in the page', async () => {
+  const car = { applicationId: '35', applicationNo: 'JK-35', version: 5, object: { containerType: 'VEHICLE' as const, containerCode: 'CAR-35', version: 1 },
+    status: 'PARTIAL', statusName: '部分接收', createdTime: time, totalBoxCount: 4, receivedBoxCount: 1 };
+  const page = { records: [car], current: 1, size: 20, total: 1, pages: 1 };
+  const list = vi.spyOn(pendingReceivingApi, 'query').mockResolvedValue(page);
+  vi.spyOn(pendingReceivingApi, 'options').mockResolvedValue({ ...car, boxes: [
+    { warehouseRecordBoxId: '71', boxCode: 'BOX-1', selectable: true },
+    { warehouseRecordBoxId: '72', boxCode: 'BOX-2', selectable: true },
+    { warehouseRecordBoxId: '73', boxCode: 'BOX-3', selectable: false, reason: '待复核' }
+  ] });
+  const send = vi.spyOn(pendingReceivingApi, 'notShelve').mockResolvedValue({ affectedBoxCount: 1 });
+  const slot = { template: '<div><slot /></div>' };
+  const view = mount(PendingReceivingPage, { global: { stubs: { 'scroll-view': slot, 'checkbox-group': slot, checkbox: true } } });
+  hooks.show.forEach(fn => fn()); await flushPromises();
+  await view.get('.box-picker-button').trigger('tap'); await flushPromises();
+  const dialog = view.get('[aria-label="选择箱子"]');
+  expect(dialog.get('[value="73"]').attributes('disabled')).toBeDefined(); expect(dialog.text()).toContain('待复核');
+  dialog.get('[value="72"]').element.dispatchEvent(new CustomEvent('change', { bubbles: true, detail: { value: ['72'] } }));
+  await dialog.get('.picker-actions button:last-child').trigger('tap');
+  expect(view.get('.box-picker-button').attributes('aria-checked')).toBe('mixed');
+  await view.get('.footer .danger').trigger('tap');
+  const confirmation = view.get('[aria-label="确认不予上架"]');
+  expect(confirmation.text()).toContain('BOX-2'); expect(confirmation.text()).not.toContain('BOX-1');
+  await confirmation.get('textarea').setValue('来料待检');
+  expect(confirmation.get('.danger').attributes('disabled')).toBeUndefined();
+  await confirmation.get('.danger').trigger('tap'); await flushPromises();
+  expect(send).toHaveBeenCalledWith({ requestId: expect.any(String), reason: '来料待检', items: [{ applicationId: '35', version: 5, boxDetailIds: ['72'] }] });
+  expect(list).toHaveBeenCalledTimes(2); expect(view.get('.box-picker-button').attributes('aria-checked')).toBe('false');
+  view.unmount();
+});
+
 it('keeps the menu list read-only and carries the actual scanned box through application selection to manual confirmation', async () => {
   const detail = receiving();
   const { taskId, taskNo, eligibility, ...progress } = detail.task!;

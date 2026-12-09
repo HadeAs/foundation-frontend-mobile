@@ -24,7 +24,11 @@ export interface ReceivingTaskPage<T = PendingApplication> {
 export interface PendingFilters { vehicleCode?: string; locationCode?: string }
 export interface ApplicationMaterialSummary { materialCode: string; orderNo: string; quantity: number }
 const detailPageSize = 100;
-export type NotShelvingItem = Pick<PendingApplication, 'applicationId' | 'version'>;
+export interface NotShelvingItem { applicationId: string; version: number; boxDetailIds?: string[] }
+export interface NotShelvingBox { warehouseRecordBoxId: string; boxCode?: string; selectable: boolean; reason?: string }
+export interface NotShelvingOptions {
+  applicationId: string; applicationNo: string; version: number; boxes: NotShelvingBox[];
+}
 export interface NotShelvingSubmission { requestId: string; items: NotShelvingItem[]; reason: string }
 export interface NotShelvingReceipt {
   requestId?: string;
@@ -47,10 +51,30 @@ export const pendingReceivingApi = {
     }
     return data;
   },
+  options: (applicationId: string) =>
+    request<NotShelvingOptions>('/receiving/not-shelving/options', 'GET', { applicationId }),
   notShelve: ({ requestId, items, reason }: NotShelvingSubmission) => items.length === 1
     ? request<NotShelvingReceipt>('/receiving/not-shelving', 'POST', { requestId, ...items[0], reason })
     : request<NotShelvingReceipt>('/receiving/not-shelving/batch', 'POST', { requestId, items, reason })
 };
+
+export function isBoxDetailId(value: unknown): value is string {
+  return typeof value === 'string' && /^[1-9][0-9]*$/.test(value);
+}
+
+export async function pendingBoxOptions(app: PendingApplication): Promise<NotShelvingBox[]> {
+  const result = await pendingReceivingApi.options(app.applicationId);
+  if (!result || result.applicationId !== app.applicationId || result.applicationNo !== app.applicationNo || result.version !== app.version) {
+    throw new Error('申请已变化，请刷新清单后重新选箱');
+  }
+  if (!Array.isArray(result.boxes) || result.boxes.length > app.totalBoxCount - app.receivedBoxCount ||
+    !result.boxes.every(box => box && isBoxDetailId(box.warehouseRecordBoxId) && typeof box.selectable === 'boolean' &&
+      (box.boxCode == null || typeof box.boxCode === 'string') && (box.reason == null || typeof box.reason === 'string')) ||
+    new Set(result.boxes.map(box => box.warehouseRecordBoxId)).size !== result.boxes.length) {
+    throw new Error('待接收箱明细异常，请刷新后重试');
+  }
+  return result.boxes;
+}
 
 export function displayTaskTime(value: string): string {
   const date = new Date(value);

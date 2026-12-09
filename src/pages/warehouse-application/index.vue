@@ -12,7 +12,7 @@ import type { MaterialLine } from '../../services/vehicleLoading';
 import MaterialRows from '../../components/MaterialRows.vue';
 
 const flow = useWarehouseApplication();
-const { pending, storageError, object, orders, busy, writing, disabled, canSubmit, notice, notify, clear, resume, scan, submit } = flow;
+const { pending, storageError, object, orders, completedVehicle, busy, writing, disabled, canSubmit, notice, notify, clear, resume, scan, submit } = flow;
 const contentStateNames = { UNKNOWN: '未确认', EMPTY: '已确认空载', LOADED: '已确认非空' };
 const input = ref('');
 const expanded = ref<string[]>([]);
@@ -42,8 +42,26 @@ async function handleScan(value: string) {
 usePdaScanner(handleScan);
 const { reset: resetKeyboard } = useKeyboardScanner(handleScan, scanDisabled);
 function clearPage() { if (!disabled.value) { clear(); input.value = ''; resetKeyboard(); } }
+function dismissWarehouseLogistics() {
+  if (isActive() && !busy.value) { completedVehicle.value = null; notice.value = null; }
+}
+function openWarehouseLogistics() {
+  const vehicle = completedVehicle.value;
+  if (!vehicle || !isActive() || busy.value) return;
+  busy.value = true; notice.value = null;
+  uni.navigateTo({
+    url: '/pages/warehouse-logistics/index?vehicleCode=' + encodeURIComponent(vehicle.code),
+    success: () => {
+      if (completedVehicle.value === vehicle) { busy.value = false; completedVehicle.value = null; }
+    },
+    fail: () => {
+      if (completedVehicle.value === vehicle) { busy.value = false; notify('缴库申请已成功，打开缴库发起页面失败，请重试', true); }
+    }
+  });
+}
 function goBack() { if (!busy.value) uni.navigateBack(); }
 onBackPress(() => {
+  if (completedVehicle.value) { dismissWarehouseLogistics(); return true; }
   if (selection.value) { selection.value = null; return true; }
   return busy.value;
 });
@@ -52,7 +70,7 @@ onBackPress(() => {
 <template>
   <view class="app-page application-page">
     <view class="app-nav">
-      <button class="nav-back" :disabled="busy || !!selection" @tap="goBack">‹ 返回</button>
+      <button class="nav-back" :disabled="busy || !!selection || !!completedVehicle" @tap="goBack">‹ 返回</button>
       <view class="app-nav__title">缴库申请</view><view />
     </view>
     <OperationNotice :text="notice?.text" :error="notice?.error" />
@@ -113,6 +131,17 @@ onBackPress(() => {
       <button :disabled="scanDisabled" @tap="clearPage">清空页面</button>
       <button class="primary" :disabled="!canSubmit || !!selection" @tap="submit">{{ writing ? '提交中…' : pending ? '重试原请求' : '确认申请' }}</button>
     </view>
+    <view v-if="completedVehicle" class="modal-mask">
+      <view class="modal handoff-modal" role="dialog" aria-modal="true" aria-label="是否发起缴库">
+        <view class="modal-title">是否发起缴库</view>
+        <view class="modal-content">
+          <view>整车缴库申请成功</view>
+          <view>料车编号：{{ completedVehicle.code }}</view>
+          <view v-if="completedVehicle.sapNos.length">缴库单号：{{ completedVehicle.sapNos.join('、') }}</view>
+        </view>
+        <view class="modal-actions"><button :disabled="busy" @tap="dismissWarehouseLogistics">否</button><button class="primary" :disabled="busy" @tap="openWarehouseLogistics">是</button></view>
+      </view>
+    </view>
     <view v-if="selection" class="modal-mask">
       <view class="modal detail-modal" role="dialog" aria-modal="true" aria-label="订单板件明细">
         <view class="detail-heading">订单 {{ selection.orderNo }}</view>
@@ -160,6 +189,8 @@ button:focus-visible { outline: 2px solid #0d9496; outline-offset: 2px; }
 .modal-title { font-size: 30rpx; font-weight: 600; }
 .modal-content { font-size: 28rpx; margin: 24rpx 0; line-height: 1.6; word-break: break-word; }
 .modal-actions { display: grid; grid-template-columns: 1fr 1.6fr; gap: 14rpx; }
+.handoff-modal { max-height: 80vh; display: flex; flex-direction: column; }
+.handoff-modal .modal-content { min-height: 0; overflow-y: auto; }
 .list-card { display: flex; flex-direction: column; min-height: 0; max-height: 100%; flex: 1; }
 .list-card > .card-heading { flex-shrink: 0; }
 .list-scroll { flex: 1; height: 0; min-height: 0; }

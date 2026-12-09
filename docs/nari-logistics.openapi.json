@@ -3,37 +3,34 @@
   "info": {
     "title": "南瑞物流、基座与第三方调度 API（完整整合候选）",
     "version": "1.0.0",
-    "description": "南瑞物流、基座接口与第三方协议完整整合。364 项后端运行接口和 6 项第三方协议。接收后的车位解绑为本轮 App 联调候选。",
+    "description": "南瑞物流、基座运行接口及第三方协议完整整合。365 项运行接口和 6 项第三方出站协议。按箱不予上架为源码隔离运行候选，独立 PDA 联调和联合冻结待完成。",
     "x-export-verification": {
-      "date": "2026-11-25",
-      "runtimeSource": "SAME_IMAGE_ISOLATED_HTTP",
-      "productionReverified": true,
-      "pairedApplicationImage": true,
+      "date": "2026-12-09",
+      "runtimeSource": "SOURCE_ISOLATED_SPRING_BOOT_MOCKMVC_FRONTEND_RUNTIME",
+      "productionReverified": false,
+      "pairedApplicationImage": false,
       "frontendAcceptance": "pending",
-      "hostedOperationCount": 364
+      "hostedOperationCount": 365
     },
-    "x-design-revision": "2026-11-25.receiving-v97.2",
-    "x-build-time": "2026-11-25T04:03:41.955Z",
+    "x-design-revision": "2026-12-09.not-shelving-box-selection.1",
+    "x-build-time": "2026-12-09T03:37:03.076Z",
     "x-foundation-head": "48a52fe66996268531efcb2d68af073e3760eba6",
     "x-source-worktree-dirty": true,
-    "x-origin": "同 AMD64 后端镜像隔离 HTTP frontend-runtime 与最新南瑞完整候选",
+    "x-origin": "当前源码隔离运行 frontend-runtime，与既有南瑞完整契约按路径和方法整合，保留既有稳定标识及第三方出站契约",
     "x-current-runtime": {
-      "kind": "SAME_IMAGE_ISOLATED_HTTP",
+      "kind": "SOURCE_ISOLATED_SPRING_BOOT_MOCKMVC",
       "foundationMigration": "10",
-      "businessMigration": "97",
-      "pairedImageArchive": true,
-      "productionDeployment": true,
+      "businessMigration": "98",
+      "pairedImageArchive": false,
+      "productionDeployment": false,
       "sourceHead": "48a52fe66996268531efcb2d68af073e3760eba6",
       "sourceWorktreeDirty": true,
-      "buildTime": "2026-11-25T04:03:41.955Z",
-      "image": "foundation-backend:1.0.0-48a52fe66996-receiving-v97-b51813d66d11",
-      "platform": "linux/amd64",
-      "imageConfigId": "sha256:454fdd370c64183bd455641a208708d626c31474df563f25c164f846dc4d65c2"
+      "buildTime": "2026-12-09T03:37:03.076Z"
     },
     "x-contract-checkpoints": {
-      "requirements": "用户确认四楼包括AGV送达均人工接收；按前端反馈补地标、扫箱/两类车展开和页面最终清单整批原子提交",
-      "review": "后端实际事务/回归/契约校验；受影响原型、独立App联合评审及现场验收待完成",
-      "freeze": "本次实现范围固定；新接口为联调候选，不宣称联合冻结，未受影响冻结范围保持"
+      "requirements": "用户确认跨单箱和整车申请，仅处理勾选的待接收箱，一次提交共用一个原因",
+      "review": "隔离 MySQL 中 15 项专项和运行契约验证已通过，独立 PDA 联调待完成",
+      "freeze": "待联合评审冻结，原未受影响契约保留"
     },
     "x-operation-counts": {
       "foundation": 117,
@@ -43,11 +40,11 @@
       "vendorCallbacks": 2,
       "connectionConfig": 2,
       "deviceIntegrationAndManagement": 9,
-      "foundationHosted": 364,
+      "foundationHosted": 365,
       "vendorOutbound": 6,
-      "total": 370,
+      "total": 371,
       "localExpectedReceipt": 4,
-      "notShelving": 4,
+      "notShelving": 5,
       "manualBatch": 4,
       "assSync": 1,
       "transportManagement": 2,
@@ -238,12 +235,30 @@
       "productionImageConfigId": "sha256:de3ef58ecf9f466b35a4d6ae8fff98d690eba93c8c4fee1bf358f793912dcc4f",
       "backendInputDigest": "5b203c7a8682a69ab7668d44e8701121e4015c307e021f65f1168492d3cd54a3",
       "productionBackup": "/opt/foundation-backups/backend-20261120-164133-1p5o_ijs"
+    },
+    "x-previous-verified-runtime": {
+      "kind": "SAME_IMAGE_ISOLATED_HTTP",
+      "foundationMigration": "10",
+      "businessMigration": "97",
+      "pairedImageArchive": true,
+      "productionDeployment": true,
+      "sourceHead": "48a52fe66996268531efcb2d68af073e3760eba6",
+      "sourceWorktreeDirty": true,
+      "buildTime": "2026-11-25T04:03:41.955Z",
+      "image": "foundation-backend:1.0.0-48a52fe66996-receiving-v97-b51813d66d11",
+      "platform": "linux/amd64",
+      "imageConfigId": "sha256:454fdd370c64183bd455641a208708d626c31474df563f25c164f846dc4d65c2"
+    },
+    "x-previous-iteration-contract-checkpoints": {
+      "requirements": "用户确认四楼包括AGV送达均人工接收；按前端反馈补地标、扫箱/两类车展开和页面最终清单整批原子提交",
+      "review": "后端实际事务/回归/契约校验；受影响原型、独立App联合评审及现场验收待完成",
+      "freeze": "本次实现范围固定；新接口为联调候选，不宣称联合冻结，未受影响冻结范围保持"
     }
   },
   "servers": [
     {
       "url": "http://127.0.0.1:18081",
-      "description": "本机联调地址占位。ASS 旧 HTTP 适配源码候选，生产后端仍为上一发布版本。"
+      "description": "本机联调地址占位，导入后按目标环境配置。按箱不予上架来自源码隔离运行候选。"
     }
   ],
   "security": [
@@ -29161,7 +29176,7 @@
         "tags": [
           "三楼库房 / 不予上架"
         ],
-        "summary": "本申请未接收箱不予上架",
+        "summary": "对一笔申请选中的箱不予上架",
         "operationId": "nari_receiving_not_shelving",
         "requestBody": {
           "content": {
@@ -29211,7 +29226,7 @@
             }
           },
           "400": {
-            "description": "参数/空白原因/重复申请/批量限额错误",
+            "description": "非法参数、空选、重复箱明细或超过批量上限",
             "content": {
               "application/json": {
                 "schema": {
@@ -29299,7 +29314,7 @@
             }
           },
           "409": {
-            "description": "版本、无剩余箱、处理中或未知保护冲突",
+            "description": "申请版本、箱归属、待接收资格或幂等请求冲突，整批未生效",
             "content": {
               "application/json": {
                 "schema": {
@@ -29351,9 +29366,9 @@
             }
           }
         },
-        "description": "按原成功申请的最新version，只处理尚未接收且未不予上架的箱。原因必填1～500字符；保留原因、人员、时间及固定物料快照。无剩余箱409。不撤销SAP、不写/清理WMS、不解绑实物、不解除缴库保护。 普通用户登录；角色仅控制App页面。相同requestId、人员、动作及完整请求重放原结果，改内容409。接收WMS处理中/未知/成功待本地落库时409。",
+        "description": "boxDetailIds 显式选择本申请的箱明细，取值为 options 返回的 warehouseRecordBoxId。省略字段仅兼容原单箱申请。空数组和显式 null 返回 400。使用相同 requestId 和完整请求重放已成功的回执。 处置保留人员、时间和原箱物料快照；不撤销 SAP、不写 WMS、不解绑实物、不释放原缴库保护。",
         "x-implementation-status": "IMPLEMENTED_ISOLATED_TESTED_NOT_DEPLOYED",
-        "x-contract-status": "BACKEND_SCOPE_CONFIRMED_APP_ACCEPTANCE_PENDING"
+        "x-contract-status": "CANDIDATE_FRONTEND_REVIEW_PENDING"
       }
     },
     "/api/v1/business/nari-logistics/receiving/not-shelving/batch": {
@@ -29361,7 +29376,7 @@
         "tags": [
           "三楼库房 / 不予上架"
         ],
-        "summary": "批量申请未接收箱不予上架",
+        "summary": "跨申请对选中的箱批量不予上架",
         "operationId": "nari_receiving_not_shelving_batch",
         "requestBody": {
           "content": {
@@ -29411,7 +29426,7 @@
             }
           },
           "400": {
-            "description": "参数/空白原因/重复申请/批量限额错误",
+            "description": "非法参数、空选、重复箱明细或超过批量上限",
             "content": {
               "application/json": {
                 "schema": {
@@ -29499,7 +29514,7 @@
             }
           },
           "409": {
-            "description": "版本、无剩余箱、处理中或未知保护冲突",
+            "description": "申请版本、箱归属、待接收资格或幂等请求冲突，整批未生效",
             "content": {
               "application/json": {
                 "schema": {
@@ -29551,9 +29566,9 @@
             }
           }
         },
-        "description": "多选申请的整体原子操作；items 1～1000项，applicationId不能重复，总剩余箱不超过1000。共用必填reason，先核对全部申请version，任一失败整批回滚，不部分成功。结果按applicationId升序。 普通用户登录；角色仅控制App页面。相同requestId、人员、动作及完整请求重放原结果，改内容409。接收WMS处理中/未知/成功待本地落库时409。",
+        "description": "每项携带申请 ID、版本和选择的箱明细。全批共用一个原因，按选中箱计最多 1000 箱。任一申请版本、箱归属或箱状态冲突时返回 409 并回滚整批。省略 boxDetailIds 的项仅兼容原单箱申请。使用相同 requestId 和完整请求重放已成功的回执。 处置保留人员、时间和原箱物料快照；不撤销 SAP、不写 WMS、不解绑实物、不释放原缴库保护。",
         "x-implementation-status": "IMPLEMENTED_ISOLATED_TESTED_NOT_DEPLOYED",
-        "x-contract-status": "BACKEND_SCOPE_CONFIRMED_APP_ACCEPTANCE_PENDING"
+        "x-contract-status": "CANDIDATE_FRONTEND_REVIEW_PENDING"
       }
     },
     "/api/v1/business/nari-logistics/receiving/not-shelving-records": {
@@ -30999,6 +31014,91 @@
         "description": "三楼／四楼接收成功后，操作员确认解绑才提交。四楼车位解绑即时执行，无须等待 ASS 或车上箱处理。板件绑箱和箱车关系继续等待 ASS 迁移成功。",
         "x-contract-source": "同 AMD64 后端镜像隔离 HTTP frontend-runtime",
         "x-design-status": "IMPLEMENTED_RUNTIME_VERIFIED_PENDING_JOINT_FREEZE"
+      }
+    },
+    "/api/v1/business/nari-logistics/receiving/not-shelving/options": {
+      "get": {
+        "tags": [
+          "三楼库房 / 不予上架"
+        ],
+        "summary": "查询原申请的待接收箱及不予上架资格",
+        "operationId": "nari_receiving_not_shelving_options",
+        "parameters": [
+          {
+            "name": "applicationId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "[1-9][0-9]*"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultNariNotShelvingOptions"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "申请或历史记录不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          }
+        },
+        "description": "按申请 ID 返回同一版本下的完整待接收箱。已接收和已不予上架的箱不返回。全部处理后 boxes 为空。只能选择 selectable=true 的箱。无分页。",
+        "x-implementation-status": "IMPLEMENTED_ISOLATED_TESTED_NOT_DEPLOYED",
+        "x-contract-status": "CANDIDATE_FRONTEND_REVIEW_PENDING"
       }
     }
   },
@@ -52953,6 +53053,17 @@
             "type": "string",
             "maxLength": 500,
             "minLength": 0
+          },
+          "boxDetailIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "[1-9][0-9]*"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "description": "显式选中的箱明细 ID，来自 warehouseRecordBoxId。省略仅兼容原单箱申请。"
           }
         },
         "required": [
@@ -53075,6 +53186,17 @@
             "type": "integer",
             "format": "int32",
             "minimum": 1
+          },
+          "boxDetailIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "[1-9][0-9]*"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "description": "显式选中的箱明细 ID，来自 warehouseRecordBoxId。省略仅兼容原单箱申请。"
           }
         },
         "required": [
@@ -54009,10 +54131,8 @@
             "type": "boolean"
           },
           "reason": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -54053,10 +54173,8 @@
             "type": "string"
           },
           "containerName": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           },
           "version": {
             "type": "integer",
@@ -54069,10 +54187,8 @@
             "type": "string"
           },
           "runtimeUsage": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -54152,16 +54268,12 @@
             "type": "string"
           },
           "agvCode": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           },
           "agvName": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           },
           "createdTime": {
             "type": "string",
@@ -54172,11 +54284,9 @@
             "format": "date-time"
           },
           "agvAcceptedTime": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
           },
           "resumeEligibility": {
             "$ref": "#/components/schemas/NariTransportActionEligibility"
@@ -54388,6 +54498,77 @@
           "status",
           "vehicleCode"
         ]
+      },
+      "ApiResultNariNotShelvingOptions": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/NariNotShelvingOptions"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "traceId": {
+            "type": "string"
+          }
+        }
+      },
+      "NariNotShelvingBoxOption": {
+        "type": "object",
+        "properties": {
+          "warehouseRecordBoxId": {
+            "type": "string"
+          },
+          "boxCode": {
+            "type": "string"
+          },
+          "selectable": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "description": "无法选择时的原因。"
+          }
+        },
+        "required": [
+          "warehouseRecordBoxId",
+          "selectable"
+        ]
+      },
+      "NariNotShelvingOptions": {
+        "type": "object",
+        "properties": {
+          "applicationId": {
+            "type": "string"
+          },
+          "applicationNo": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "boxes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NariNotShelvingBoxOption"
+            }
+          }
+        },
+        "required": [
+          "applicationId",
+          "applicationNo",
+          "version",
+          "boxes"
+        ]
       }
     },
     "securitySchemes": {
@@ -54422,7 +54603,10 @@
       "wmsWrite": false,
       "physicalUnbinding": false,
       "warehouseProtectionReleased": false,
-      "pairedApplicationImage": false
+      "pairedApplicationImage": false,
+      "selection": "EXPLICIT_WAREHOUSE_RECORD_BOX_IDS",
+      "maximumSelectedBoxes": 1000,
+      "frontendAcceptance": "pending"
     },
     "floor4ManualBatch": {
       "status": "PRODUCTION_DEPLOYED_FRONTEND_ACCEPTANCE_PENDING",

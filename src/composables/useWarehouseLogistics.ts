@@ -58,7 +58,7 @@ export function useWarehouseLogistics() {
     catch (cause) { if (id === generation) notify(cause instanceof Error ? cause.message : '请求失败，请重试', true); }
     finally { if (id === generation) busy.value = false; }
   }
-  async function scan(raw: string) {
+  async function scan(raw: string, fromVehicleApplication = false) {
     if (disabled.value || !active) return;
     clear(); const code = raw.trim();
     if (!text(code)) { notify('请输入有效编码（最多128个字符）', true); return; }
@@ -80,6 +80,7 @@ export function useWarehouseLogistics() {
       }
       // The query schema omits scanType: match returned identities, never guess from barcode prefixes.
       const isVehicle = result.object.containerType === 'VEHICLE' && result.object.containerCode === code;
+      if (fromVehicleApplication && !isVehicle) throw new Error('返回的料车与本次缴库申请不一致，请核实后重新扫描');
       const isLocation = result.origin.locationCode === code;
       if (isVehicle === isLocation) throw new Error('扫描编码与返回对象无法唯一匹配，请核实接口数据');
       const floors = new Map<string, string>(); const areas = new Map<string, string>(); const codes = new Set<string>();

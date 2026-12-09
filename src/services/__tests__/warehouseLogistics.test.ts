@@ -14,7 +14,7 @@ import { logisticsCancellationApi } from '../logisticsCancellation';
 import { panelPackingApi } from '../panelPacking';
 
 const hooks = vi.hoisted(() => ({ show: [] as (() => void)[] }));
-vi.mock('@dcloudio/uni-app', () => ({ onShow: (callback: () => void) => hooks.show.push(callback), onHide: () => {} }));
+vi.mock('@dcloudio/uni-app', () => ({ onLoad: vi.fn(), onShow: (callback: () => void) => hooks.show.push(callback), onHide: () => {} }));
 const storage = new Map<string, unknown>();
 const network = vi.fn(testRequest);
 async function finish<T>(promise: Promise<T>): Promise<T> { await vi.runAllTimersAsync(); return promise; }

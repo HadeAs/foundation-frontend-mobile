@@ -8,8 +8,9 @@ import { useWarehouseLogistics } from '../../composables/useWarehouseLogistics';
 import WarehousePage from '../../pages/warehouse-logistics/index.vue';
 import ScanInput from '../../components/ScanInput.vue';
 
-const hooks = vi.hoisted(() => ({ show: [] as (() => void)[], hide: [] as (() => void)[] }));
-vi.mock('@dcloudio/uni-app', () => ({ onShow: (fn: () => void) => hooks.show.push(fn), onHide: (fn: () => void) => hooks.hide.push(fn) }));
+const hooks = vi.hoisted(() => ({ load: [] as ((query: Record<string, string>) => void)[], show: [] as (() => void)[], hide: [] as (() => void)[] }));
+vi.mock('@dcloudio/uni-app', () => ({ onLoad: (fn: typeof hooks.load[number]) => hooks.load.push(fn),
+  onShow: (fn: () => void) => hooks.show.push(fn), onHide: (fn: () => void) => hooks.hide.push(fn) }));
 const snapshot = (): WarehouseLogisticsOptions => {
   const destinations = [1, 2].map(index => ({ location: { locationCode: 'DEST-' + index, locationName: '库房接驳位' + index,
     floorCode: 'F1', floorName: '一层', areaCode: 'AREA-' + index, areaName: '库房区' + index }, recommended: index === 2 }));
@@ -25,7 +26,7 @@ const receipt = (input: WarehouseLogisticsRequest): TaskCreationResponse => ({ r
   container: { ...input.object, version: input.version }, origin: { locationCode: 'SOURCE-1', locationName: '实际起始位' },
   destination: { locationCode: input.destinationLocationCode, locationName: '实际目标位' }, status: 'QUEUED', statusName: '待派送', triggerMode: 'MANUAL', createdTime: '2026-10-12T01:00:00Z'
 } });
-beforeEach(() => { hooks.show.length = hooks.hide.length = 0; vi.stubGlobal('uni', { navigateBack: vi.fn() }); });
+beforeEach(() => { hooks.load.length = hooks.show.length = hooks.hide.length = 0; vi.stubGlobal('uni', { navigateBack: vi.fn() }); });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('warehouse logistics 2026-10-12.1', () => {
@@ -136,6 +137,30 @@ describe('warehouse logistics 2026-10-12.1', () => {
     await flow.scan('CAR-1'); let resolveTask!: (data: TaskCreationResponse) => void; const create = vi.spyOn(api, 'create').mockReturnValueOnce(new Promise(done => { resolveTask = done; }));
     const submit = flow.submit(); flow.dispose(); flow = useWarehouseLogistics(); flow.resume(); resolveTask(receipt(create.mock.lastCall![0])); await submit;
     expect(flow.notice.value).toBeNull(); expect(flow.options.value).toBeNull(); await flow.submit(); expect(create).toHaveBeenCalledOnce();
+  });
+  it('从整车申请带入料车时只查询一次，核对推荐目标并确认后才创建任务', async () => {
+    const data = snapshot(); data.object.containerCode = '车/A&01';
+    const get = vi.spyOn(api, 'getOptions').mockResolvedValue(data);
+    const create = vi.spyOn(api, 'create').mockImplementation(async input => receipt(input));
+    const page = mount(WarehousePage, { global: { stubs: { picker: true, 'scroll-view': { template: '<div><slot /></div>' } } } });
+    try {
+      hooks.load.forEach(load => load({ vehicleCode: data.object.containerCode }));
+      hooks.show.forEach(show => show()); await flushPromises();
+      expect(get).toHaveBeenCalledWith(data.object.containerCode);
+      expect(page.get('.object-card').text()).toContain(data.object.containerCode);
+      expect(page.get('.destination-card').text()).toContain('库房接驳位2');
+      hooks.hide.forEach(hide => hide()); hooks.show.forEach(show => show()); await flushPromises();
+      expect(get).toHaveBeenCalledOnce(); expect(create).not.toHaveBeenCalled();
+      await page.get('.footer .primary').trigger('tap'); await flushPromises();
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ scanType: 'VEHICLE', scanCode: data.object.containerCode, version: 7, destinationLocationCode: 'DEST-2' }));
+      expect(page.get('[role="status"].notice').text()).toContain('任务编号：WH-1');
+    } finally { page.unmount(); }
+  });
+  it('带入料车查询若仅匹配到了起始位置则提示失败，可重新扫码', async () => {
+    vi.spyOn(api, 'getOptions').mockResolvedValue(snapshot()); const create = vi.spyOn(api, 'create');
+    const flow = useWarehouseLogistics(); await flow.scan('SOURCE-1', true);
+    expect(flow.notice.value?.text).toContain('料车与本次缴库申请不一致'); expect(flow.canSubmit.value).toBe(false);
+    await flow.scan('CAR-1'); expect(flow.canSubmit.value).toBe(true); expect(create).not.toHaveBeenCalled();
   });
   it('renders content and optional batches, blocks modal background clear and hidden scanner events', async () => {
     const get = vi.spyOn(api, 'getOptions').mockResolvedValue(snapshot()); vi.spyOn(api, 'getMaterials').mockResolvedValue(materials());

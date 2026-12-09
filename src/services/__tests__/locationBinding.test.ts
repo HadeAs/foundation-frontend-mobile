@@ -83,18 +83,36 @@ describe('location binding Mock workflow', () => {
     expect((await finish(vehicleLoadingApi.getLoads('CAR-NR-0098'))).loads).toEqual(loadsBefore.loads);
   });
 
-  it('clearing only clears the page; empty location supports a vehicle after unbinding elsewhere', async () => {
+  it.each([
+    ['CAR-NR-0098', 'VEHICLE', 'KW-BOUND-CAR'],
+    ['BOX-NR-240818', 'BOX', 'KW-BOUND-BOX']
+  ])('retains target and %s when releasing its original location, then binds only on confirmation', async (code, type, original) => {
     const flow = useLocationBinding();
-    await finish(flow.scan('KW-BOUND-CAR'));
+    await finish(flow.scan(original));
     flow.clear();
-    expect((await finish(api.getLocation('KW-BOUND-CAR'))).occupied).toBe(true);
+    expect((await finish(api.getLocation(original))).occupied).toBe(true);
     await finish(flow.scan('KW-03-02'));
-    await finish(flow.scan('CAR-NR-0098'));
-    expect(flow.notice.value?.text).toBe('该容器已绑定其他库位，请先解绑');
-    expect(flow.container.value).toBeNull();
-    await finish(flow.scan('CAR-EMPTY'));
+    await finish(flow.scan(code));
+    expect(flow.originalLocation.value?.locationCode).toBe(original);
+    expect(flow.canBind.value).toBe(false);
+    const unbind = vi.spyOn(api, 'unbind');
+    await flow.submit();
+    flow.requestUnbind(); flow.cancel();
+    expect(unbind).not.toHaveBeenCalled();
+    const bind = vi.spyOn(api, 'bind');
+    flow.requestUnbind();
+    await finish(Promise.all([flow.submit(), flow.submit()]));
+    expect(unbind).toHaveBeenCalledOnce();
+    expect(unbind.mock.calls[0][0]).toMatchObject({ locationCode: original, container: { containerCode: code, containerType: type } });
+    expect(bind).not.toHaveBeenCalled();
+    expect((await finish(api.getLocation(original))).occupied).toBe(false);
+    expect(flow.location.value?.location.locationCode).toBe('KW-03-02');
+    expect(flow.pending.value).toMatchObject({ containerCode: code, version: unbind.mock.calls[0][0].containerVersion + 1 });
+    expect(flow.originalLocation.value).toBeUndefined();
+    expect(flow.canBind.value).toBe(true);
     await finish(flow.submit());
-    expect((await finish(api.getLocation('KW-03-02'))).container?.containerType).toBe('VEHICLE');
+    expect((await finish(api.getLocation('KW-03-02'))).container).toMatchObject({ containerCode: code, containerType: type });
+    expect(flow.location.value).toBeNull();
   });
 
   it('rejects invalid/unknown/ambiguous/unavailable scans and keeps the chosen location', async () => {

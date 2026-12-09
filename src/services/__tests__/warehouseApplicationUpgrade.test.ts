@@ -147,11 +147,16 @@ describe('warehouse application 2026-10-12.1', () => {
     } });
     await flow.submit();
     expect(flow.pending.value).not.toBeNull();
+    expect(flow.completedVehicle.value).toBeNull();
     const reopened = useWarehouseApplication();
     await reopened.submit();
     expect(requests).toHaveLength(2);
     expect(requests[1]).toEqual(requests[0]);
-    expect(reopened.notice.value).toEqual({ text: message, error: false });
+    if (type === 'VEHICLE') expect(reopened.completedVehicle.value).toEqual({ code: 'CAR-1', sapNos: [] });
+    else {
+      expect(reopened.notice.value).toEqual({ text: message, error: false });
+      expect(reopened.completedVehicle.value).toBeNull();
+    }
     expect(reopened.pending.value).toBeNull();
     expect(useWarehouseApplication().pending.value).toBeNull();
     expect(reopened.canSubmit.value).toBe(false);
@@ -274,6 +279,42 @@ describe('warehouse application 2026-10-12.1', () => {
       hooks.hide.forEach(hide => hide()); hooks.show.forEach(show => show()); await wrapper.vm.$nextTick();
       expect(wrapper.get('.object-card').text()).toContain('BOX-1'); expect(wrapper.text()).toContain('批次 000001');
     } finally { wrapper.unmount(); }
+  });
+  it.each(['是', '否'])('整车缴库申请成功后选择“%s”，保留本次料车且不会重复申请', async choice => {
+    const vehicle = object('VEHICLE');
+    vehicle.object.containerCode = '车/A&01';
+    const get = vi.spyOn(api, 'getObject').mockResolvedValue(vehicle);
+    const submit = vi.spyOn(api, 'submit').mockImplementation(async (_object, _version, id) => receipt(id!));
+    const navigate = vi.fn<(_options: { url: string; success(): void; fail(): void }) => void>();
+    vi.stubGlobal('uni', { ...uni, navigateTo: navigate });
+    const page = mount(ApplicationPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
+    try {
+      hooks.show.forEach(show => show());
+      const scanner = page.getComponent(ScanInput);
+      scanner.vm.$emit('scan', vehicle.scanCode); await flushPromises();
+      await page.get('.footer .primary').trigger('tap'); await flushPromises();
+      hooks.hide.forEach(hide => hide()); hooks.show.forEach(show => show()); await flushPromises();
+      const dialog = () => page.get('[role="dialog"]');
+      expect(dialog().attributes('aria-label')).toBe('是否发起缴库');
+      expect(dialog().text()).toContain('车/A&01'); expect(dialog().text()).toContain('SAP-1');
+      expect(scanner.props('disabled')).toBe(true); expect(page.find('.object-card').exists()).toBe(false);
+      scanner.vm.$emit('scan', 'BOX-2'); await flushPromises(); expect(get).toHaveBeenCalledOnce();
+      expect(navigate).not.toHaveBeenCalled();
+      if (choice === '否') {
+        await dialog().get('.modal-actions button').trigger('tap');
+        expect(navigate).not.toHaveBeenCalled();
+      } else {
+        await dialog().get('.primary').trigger('tap'); await dialog().get('.primary').trigger('tap');
+        expect(navigate).toHaveBeenCalledOnce();
+        const [route] = navigate.mock.calls[0];
+        expect(route.url).toBe('/pages/warehouse-logistics/index?vehicleCode=' + encodeURIComponent(vehicle.object.containerCode));
+        route.fail(); await flushPromises();
+        expect(dialog().text()).toContain('车/A&01'); expect(page.get('[role="alert"]').text()).toContain('缴库申请已成功');
+        await dialog().get('.primary').trigger('tap'); navigate.mock.calls[1][0].success(); await flushPromises();
+      }
+      expect(page.find('[role="dialog"]').exists()).toBe(false);
+      expect(scanner.props('disabled')).toBe(false); expect(submit).toHaveBeenCalledOnce();
+    } finally { page.unmount(); }
   });
   it('groups a vehicle by order and shows the original boxes, panels, batch and quantities', async () => {
     const value = object('VEHICLE');

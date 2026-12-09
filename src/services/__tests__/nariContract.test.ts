@@ -71,6 +71,7 @@ const cases: [string, string, () => Promise<unknown>][] = [
   ['post', '/receiving/confirm', () => receiving.confirm({ ...operation, taskId: '9007199254741001', object, remark: '本次接收清点备注' })],
   ['post', '/receiving/clear-wms-bindings', () => receiving.clearWms({ ...operation, taskId: '9007199254741001', object })],
   ['get', '/receiving/pending-tasks', () => pending.query({ vehicleCode: object.containerCode, locationCode: '位置/1' }, 2)],
+  ['get', '/receiving/not-shelving/options', () => pending.options('9007199254741002')],
   ['get', '/line-side/inbounds/locations', () => inbound.locations({ factoryId: '123', keyword: '接收' }, 2)],
   ['post', '/line-side/inbounds/scan', () => inbound.scan('车/1', '四楼/1')],
   ['post', '/line-side/inbounds/batch-preview', () => inbound.preview('四楼/1', ['箱/1'])],
@@ -79,9 +80,9 @@ const cases: [string, string, () => Promise<unknown>][] = [
   ['get', '/line-side/inbounds', () => lineSide.list({ boxCode: '箱/1', inboundMode: 'MANUAL', syncStatus: 'PENDING',
     inboundFrom: '2026-11-19T00:00:00.000Z', inboundTo: '2026-11-20T23:59:59.999Z' }, 1)],
   ['get', '/line-side/inbounds/{id}', () => lineSide.detail('9007199254741002')],
-  ['post', '/receiving/not-shelving', () => pending.notShelve({ requestId, reason: '质量复检', items: [{ applicationId: '9007199254741001', version: 3 }] })],
+  ['post', '/receiving/not-shelving', () => pending.notShelve({ requestId, reason: '质量复检', items: [{ applicationId: '9007199254741001', version: 3, boxDetailIds: ['9223372036854775806'] }] })],
   ['post', '/receiving/not-shelving/batch', () => pending.notShelve({ requestId, reason: '质量复检', items: [
-    { applicationId: '9007199254741001', version: 3 }, { applicationId: '9007199254741002', version: 1 }] })],
+    { applicationId: '9007199254741001', version: 3, boxDetailIds: ['11', '12'] }, { applicationId: '9007199254741002', version: 1, boxDetailIds: ['13'] }] })],
   ['get', '/shipping/objects', () => shipping.getObject(object.containerCode)],
   ['post', '/shipping/submit', () => shipping.submit({ ...operation, object, scanType: 'VEHICLE', scanCode: object.containerCode })],
   ['get', '/logistics/options', () => logistics.getOptions(object.containerCode)],
@@ -163,10 +164,11 @@ describe('documented Nari requests', () => {
       `get ${prefix}/logistics/cancellable-tasks`,
       `post ${prefix}/line-side/inbounds/{id}/sync`,
       `post ${prefix}/line-side/inbounds`, `post ${prefix}/line-side/inbounds/preview`,
-      `get ${prefix}/receiving/not-shelving-records`, `get ${prefix}/receiving/not-shelving-records/{id}`
+      `get ${prefix}/receiving/not-shelving-records`,
+      `get ${prefix}/receiving/not-shelving-records/{id}`
     ];
     expect([...active, ...notYetIntegrated].sort()).toEqual(documented.sort());
-    expect(active).toHaveLength(56);
+    expect(active).toHaveLength(57);
   });
   it.each(['all', 'selected'] as const)('preserves the original request UUID for manually replayed %s panel unbind', async mode => {
     if (mode === 'all') await panels.unbindAll('箱/1', 2, requestId);

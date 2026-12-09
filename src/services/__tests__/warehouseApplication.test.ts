@@ -38,7 +38,7 @@ describe('warehouse application', () => {
     expect(transport).toHaveBeenCalledOnce();
     expect(transport.mock.lastCall?.[0].data).toEqual({ requestId: expect.any(String), object: { containerType: 'VEHICLE', containerCode: 'CAR-APPLY' }, version: 1 });
     expect(flow.object.value).toBeNull();
-    expect(flow.notice.value?.text).toContain('缴库申请成功，缴库单号：SAP-MOCK-');
+    expect(flow.completedVehicle.value).toMatchObject({ code: 'CAR-APPLY', sapNos: [expect.stringContaining('SAP-MOCK-')] });
     expect((await finish(api.getObject('CAR-APPLY'))).totalMaterialQuantity).toBe(8);
     expect(network).toHaveBeenCalled();
   });

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { pendingReceivingApi as api, type PendingApplication, type ReceivingTaskPage } from '../pendingReceiving';
+import { pendingReceivingApi as api, type NotShelvingBox, type PendingApplication, type ReceivingTaskPage } from '../pendingReceiving';
+import { getCurrentApiBaseUrl } from '../auth';
 import { usePendingReceiving } from '../../composables/usePendingReceiving';
 import { ApiRequestError } from '../nariRequest';
 import { seedTestSession } from './helpers/authSession';
@@ -11,8 +12,18 @@ const page = (records: PendingApplication[], current = 1, total = records.length
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('pending applications not shelving', () => {
-  const rows = [task(), task('9007199254741002')];
+  const rows: PendingApplication[] = [task(), task('9007199254741002')].map(row => ({
+    ...row, object: { ...row.object, containerType: 'BOX', containerCode: 'BOX-' + row.applicationId },
+    status: 'PENDING', statusName: '待接收', receivedBoxCount: 0, totalBoxCount: 1
+  }));
+  const singleIds = ['9223372036854775806', '9223372036854775807'];
+  const option = (warehouseRecordBoxId: string, boxCode: string, selectable = true): NotShelvingBox => ({ warehouseRecordBoxId, boxCode, selectable });
+  const options = (app: PendingApplication, boxes: NotShelvingBox[]) => ({ applicationId: app.applicationId, applicationNo: app.applicationNo, version: app.version, boxes });
   beforeEach(() => {
+    vi.spyOn(api, 'options').mockImplementation(async id => {
+      const i = rows.findIndex(row => row.applicationId === id);
+      return options(rows[i], [option(singleIds[i], rows[i].object.containerCode)]);
+    });
     const storage = new Map<string, unknown>();
     vi.stubGlobal('uni', { getStorageSync: (key: string) => storage.get(key) ?? '', setStorageSync: (key: string, value: unknown) => storage.set(key, value) });
     seedTestSession();
@@ -47,7 +58,7 @@ describe('pending applications not shelving', () => {
     const line = { materialCode: 'MAT', orderNo: 'SO', quantity: 1 };
     const details = vi.spyOn(api, 'details').mockResolvedValueOnce({ records: Array(100).fill(line), current: 1, pages: 2, total: 101, size: 100 })
       .mockRejectedValueOnce(new Error('无权读取申请明细')).mockResolvedValueOnce({ records: [], current: 1, pages: 0, total: 0, size: 100 });
-    const flow = usePendingReceiving(); await flow.query(); flow.toggle(rows[0]); await flow.openDetail(rows[0]);
+    const flow = usePendingReceiving(); await flow.query(); await flow.toggle(rows[0]); await flow.openDetail(rows[0]);
     expect(flow.detailError.value).toBe('无权读取申请明细'); expect(flow.detailRows.value).toEqual([]);
     await flow.openDetail(rows[0]);
     expect(details.mock.calls.map(call => call[1])).toEqual([1, 2, 1]);
@@ -72,9 +83,9 @@ describe('pending applications not shelving', () => {
     vi.spyOn(api, 'query').mockResolvedValue(page([...rows, completed]));
     const send = vi.spyOn(api, 'notShelve');
     const flow = usePendingReceiving();
-    await flow.query(); flow.toggle(completed); flow.askNotShelve();
+    await flow.query(); await flow.toggle(completed); flow.askNotShelve();
     expect(flow.confirming.value).toBe(false);
-    flow.toggle(rows[0]); flow.askNotShelve();
+    await flow.toggle(rows[0]); flow.askNotShelve();
     for (const reason of [' ', '料'.repeat(501)]) { flow.reason.value = reason; await flow.confirmNotShelve(); }
     flow.reason.value = '物料复核'; flow.cancelNotShelve(); await flow.confirmNotShelve();
     expect(flow.selectedIds.value.has(rows[0].applicationId)).toBe(true);
@@ -83,13 +94,13 @@ describe('pending applications not shelving', () => {
   it.each([1, 2])('submits %i selected applications once and refreshes page one with the applied filters', async n => {
     const query = vi.spyOn(api, 'query').mockResolvedValueOnce(page(rows)).mockResolvedValueOnce(page([]));
     const send = vi.spyOn(api, 'notShelve').mockImplementation(async input => ({ requestId: input.requestId,
-      affectedApplicationCount: n, affectedBoxCount: n * 2, items: [...input.items].reverse() }));
+      affectedApplicationCount: n, affectedBoxCount: n, items: [...input.items].reverse() }));
     const flow = usePendingReceiving();
     flow.vehicleCode.value = 'CAR-1'; await flow.query(); flow.vehicleCode.value = '未查询的输入';
-    rows.slice(0, n).forEach(flow.toggle); flow.askNotShelve(); flow.reason.value = ' 待复检 ';
+    await Promise.all(rows.slice(0, n).map(flow.toggle)); flow.askNotShelve(); flow.reason.value = ' 待复检 ';
     await Promise.all([flow.confirmNotShelve(), flow.confirmNotShelve()]);
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send).toHaveBeenCalledWith({ requestId: expect.any(String), reason: '待复检', items: rows.slice(0, n).map(({ applicationId, version }) => ({ applicationId, version })) });
+    expect(send).toHaveBeenCalledWith({ requestId: expect.any(String), reason: '待复检', items: rows.slice(0, n).map(({ applicationId, version }, i) => ({ applicationId, version, boxDetailIds: [singleIds[i]] })) });
     expect(query).toHaveBeenLastCalledWith({ vehicleCode: 'CAR-1' }, 1);
     expect(flow.selectedIds.value.size).toBe(0); expect(flow.reason.value).toBe(''); expect(flow.confirming.value).toBe(false);
     expect(flow.items.value).toEqual([]); expect(flow.noticeError.value).toBe(false);
@@ -98,7 +109,7 @@ describe('pending applications not shelving', () => {
     const query = vi.spyOn(api, 'query').mockResolvedValue(page(rows));
     vi.spyOn(api, 'notShelve').mockRejectedValue(new ApiRequestError('申请版本已变化', 409));
     const flow = usePendingReceiving(); await flow.query();
-    flow.toggle(rows[0]); flow.askNotShelve(); flow.reason.value = '待复检'; await flow.confirmNotShelve();
+    await flow.toggle(rows[0]); flow.askNotShelve(); flow.reason.value = '待复检'; await flow.confirmNotShelve();
     expect(flow.notice.value).toBe('申请版本已变化'); expect(flow.confirming.value).toBe(true);
     expect(flow.reason.value).toBe('待复检'); expect(flow.pending.value).toBeNull();
     expect(flow.selectedIds.value.size).toBe(1); expect(query).toHaveBeenCalledTimes(1);
@@ -109,27 +120,117 @@ describe('pending applications not shelving', () => {
     vi.spyOn(api, 'query').mockResolvedValue(page(rows));
     const send = vi.spyOn(api, 'notShelve').mockRejectedValueOnce(new Error('网络超时'))
       .mockResolvedValueOnce({ requestId: 'wrong-receipt' }).mockImplementationOnce(async input => ({ requestId: input.requestId, items: input.items }));
-    let flow = usePendingReceiving(); await flow.query(); rows.forEach(flow.toggle);
+    let flow = usePendingReceiving(); await flow.query(); await Promise.all(rows.map(flow.toggle));
     flow.askNotShelve(); flow.reason.value = '异常材料'; await flow.confirmNotShelve();
-    expect(flow.pending.value?.input).toEqual(send.mock.calls[0][0]);
+    expect(flow.pending.value?.input).toMatchObject(send.mock.calls[0][0]);
     flow.dispose(); flow = usePendingReceiving(); flow.resume(); await flow.query();
     expect(send).toHaveBeenCalledTimes(1);
-    flow.askNotShelve(); expect(flow.reason.value).toBe('异常材料'); await flow.confirmNotShelve();
+    flow.askNotShelve(); expect(flow.reason.value).toBe('异常材料'); expect(flow.boxCount.value).toBe(2); await flow.confirmNotShelve();
     expect(flow.pending.value).not.toBeNull(); await flow.confirmNotShelve();
     expect(send.mock.calls[1]).toEqual(send.mock.calls[0]); expect(send.mock.calls[2]).toEqual(send.mock.calls[0]);
     expect(flow.pending.value).toBeNull();
   });
-  it('blocks batches over 1000 remaining boxes before opening the dialog', async () => {
-    const large = { ...rows[0], totalBoxCount: 1001 };
+  it('limits both one application and mixed batches by the number of selected boxes', async () => {
+    const large = { ...task('30'), totalBoxCount: 1002 };
+    const boxes = Array.from({ length: 1001 }, (_, i) => option(String(i + 1), 'BOX-' + i));
     vi.spyOn(api, 'query').mockResolvedValue(page([large, rows[1]]));
     const flow = usePendingReceiving(); await flow.query();
-    flow.toggle(large); flow.toggle(rows[1]); flow.askNotShelve();
-    expect(flow.confirming.value).toBe(false); expect(flow.notice.value).toContain('1000');
+    vi.mocked(api.options).mockResolvedValueOnce(options(large, boxes));
+    await flow.openPicker(large); flow.draftBoxes.value = boxes.map(box => box.warehouseRecordBoxId); flow.applyPicker();
+    flow.askNotShelve(); expect(flow.confirming.value).toBe(false); expect(flow.notice.value).toContain('1000');
+    vi.mocked(api.options).mockResolvedValueOnce(options(large, boxes));
+    await flow.openPicker(large); flow.draftBoxes.value.pop(); flow.applyPicker(); flow.askNotShelve();
+    expect(flow.confirming.value).toBe(true); flow.cancelNotShelve();
+    await flow.toggle(rows[1]); flow.askNotShelve(); expect(flow.confirming.value).toBe(false);
+  });
+  it('submits only selected detail IDs across a single box and a partially received vehicle, with one reason', async () => {
+    const car = { ...task('30'), totalBoxCount: 5, receivedBoxCount: 1 };
+    const boxes = [option('4001', '箱甲'), option('4002', '箱乙'), { ...option('4003', '暂缓箱', false), reason: '待质量复核' }];
+    vi.spyOn(api, 'query').mockResolvedValueOnce(page([car, rows[0]])).mockResolvedValueOnce(page([car]));
+    const send = vi.spyOn(api, 'notShelve').mockResolvedValue({ affectedBoxCount: 2, affectedApplicationCount: 2 });
+    const flow = usePendingReceiving(); await flow.query(); await flow.toggle(rows[0]);
+    vi.mocked(api.options).mockResolvedValue(options(car, boxes));
+    await flow.openPicker(car);
+    expect(api.options).toHaveBeenLastCalledWith('30'); expect(flow.candidates.value).toEqual(boxes);
+    const state = () => flow.vehicleCheckState('30');
+    flow.draftBoxes.value = ['4001', '4003', 'not-in-options']; expect(state()).toBe('false');
+    flow.applyPicker(); expect(state()).toBe('mixed');
+    await flow.openPicker(car); expect(flow.draftBoxes.value).toEqual(['4001']); flow.draftBoxes.value.push('4002');
+    flow.applyPicker(); expect(state()).toBe('true');
+    await flow.openPicker(car); flow.draftBoxes.value = []; flow.closePicker(); expect(state()).toBe('true');
+    await flow.openPicker(car); flow.draftBoxes.value = ['4002']; flow.applyPicker(); expect(state()).toBe('mixed');
+    flow.askNotShelve(); flow.reason.value = '同批复检';
+    expect(flow.reviewScope.value.map(group => group.boxCodes)).toEqual([[rows[0].object.containerCode], ['箱乙']]);
+    await flow.confirmNotShelve();
+    expect(send).toHaveBeenCalledOnce(); expect(send).toHaveBeenCalledWith({ requestId: expect.any(String), reason: '同批复检', items: [
+      { applicationId: rows[0].applicationId, version: 7, boxDetailIds: [singleIds[0]] },
+      { applicationId: '30', version: 7, boxDetailIds: ['4002'] }
+    ] });
+    expect(flow.notice.value).toBe('不予上架成功（2 箱）'); expect(state()).toBe('false'); expect(flow.items.value).toEqual([car]);
+  });
+  it('restores a partial vehicle selection after a timeout and replays the same IDs, UUID and reason without re-querying options', async () => {
+    const car = task('30');
+    vi.spyOn(api, 'query').mockResolvedValue(page([car]));
+    vi.mocked(api.options).mockResolvedValue(options(car, [option('401', '甲'), option('402', '乙')]));
+    const send = vi.spyOn(api, 'notShelve').mockRejectedValueOnce(new Error('超时')).mockResolvedValueOnce({ affectedBoxCount: 1 });
+    let flow = usePendingReceiving(); await flow.query(); await flow.openPicker(car);
+    flow.draftBoxes.value = ['402']; flow.applyPicker(); flow.askNotShelve(); flow.reason.value = '待复检'; await flow.confirmNotShelve();
+    flow.dispose(); flow = usePendingReceiving(); flow.resume(); await flow.query();
+    expect(flow.storageError.value).toBe(''); flow.askNotShelve(); expect(flow.boxCount.value).toBe(1);
+    await flow.confirmNotShelve();
+    expect(send.mock.calls[0][0].items[0].boxDetailIds).toEqual(['402']);
+    expect(send.mock.calls[1]).toEqual(send.mock.calls[0]); expect(api.options).toHaveBeenCalledTimes(1);
+    expect(flow.pending.value).toBeNull();
+  });
+  it('allows retry for a partial vehicle, rejects stale or invalid options, and ignores a response after closing', async () => {
+    const car = task('30'); const box = option('1', '甲');
+    vi.spyOn(api, 'query').mockResolvedValue(page([car]));
+    const flow = usePendingReceiving(); await flow.query();
+    vi.mocked(api.options).mockResolvedValueOnce({ ...options(car, [box]), version: 8 })
+      .mockResolvedValueOnce(options(car, [box, box])).mockResolvedValueOnce(options(car, []));
+    await flow.openPicker(car); expect(flow.pickerError.value).toContain('刷新');
+    await flow.openPicker(car); expect(flow.pickerError.value).toContain('异常');
+    await flow.openPicker(car); expect(flow.pickerError.value).toBe(''); expect(flow.candidates.value).toEqual([]);
+    flow.applyPicker(); expect(flow.selected.value).toEqual([]);
+    vi.mocked(api.options).mockResolvedValueOnce(options(car, [box]));
+    const late = flow.openPicker(car); flow.dispose(); await late;
+    expect(flow.picker.value).toBeNull(); expect(flow.candidates.value).toEqual([]);
+  });
+  it('guards single-box checkbox selection while loading and reports unavailable or empty options', async () => {
+    const row = rows[0];
+    vi.spyOn(api, 'query').mockResolvedValue(page([row]));
+    const flow = usePendingReceiving(); await flow.query();
+    vi.mocked(api.options).mockResolvedValueOnce(options(row, [{ ...option('42', row.object.containerCode, false), reason: '质量锁定' }]))
+      .mockResolvedValueOnce(options(row, [])).mockResolvedValueOnce(options(row, [option('42', row.object.containerCode)]));
+    await Promise.all([flow.toggle(row), flow.toggle(row)]);
+    expect(api.options).toHaveBeenCalledTimes(1); expect(flow.notice.value).toBe('质量锁定');
+    await flow.toggle(row); expect(flow.notice.value).toContain('无待接收箱'); expect(flow.selectedIds.value.size).toBe(0);
+    const late = flow.toggle(row); flow.dispose(); flow.resume(); await late;
+    expect(flow.selectedIds.value.size).toBe(0);
+  });
+  it('keeps the original request for verification when the receipt covers more boxes than selected', async () => {
+    vi.spyOn(api, 'query').mockResolvedValue(page(rows));
+    vi.spyOn(api, 'notShelve').mockResolvedValue({ affectedBoxCount: 2 });
+    const flow = usePendingReceiving(); await flow.query(); await flow.toggle(rows[0]);
+    flow.askNotShelve(); flow.reason.value = '复核'; await flow.confirmNotShelve();
+    expect(flow.pending.value?.input.scope?.[0].boxCodes).toEqual([rows[0].object.containerCode]);
+    expect(flow.notice.value).toContain('回执');
+  });
+  it('shows and retries an outstanding whole-application request from an older installation with its original scope', async () => {
+    const old = { requestId: '01c511f4-ac5d-4221-a526-3c3911f8c10b', reason: '原批次复核',
+      items: [{ applicationId: '30', version: 4 }] };
+    uni.setStorageSync('foundation.receiving-not-shelving.real.' + getCurrentApiBaseUrl() + '.admin', { input: old, reason: '等待核实' });
+    vi.spyOn(api, 'query').mockResolvedValue(page(rows));
+    const send = vi.spyOn(api, 'notShelve').mockResolvedValue({ requestId: old.requestId, affectedBoxCount: 3 });
+    const flow = usePendingReceiving(); await flow.query(); await flow.toggle(rows[0]);
+    expect(flow.reviewScope.value).toEqual([]); expect(send).not.toHaveBeenCalled();
+    flow.askNotShelve(); expect(flow.reason.value).toBe(old.reason); await flow.confirmNotShelve();
+    expect(send).toHaveBeenCalledOnce(); expect(send).toHaveBeenCalledWith(old); expect(flow.pending.value).toBeNull();
   });
   it('keeps selection across pages, checks a partial batch receipt, and clears selection on a new search', async () => {
     const query = vi.spyOn(api, 'query').mockResolvedValueOnce(page([rows[0]], 1, 21)).mockResolvedValueOnce(page([rows[1]], 2, 21));
     vi.spyOn(api, 'notShelve').mockImplementation(async input => ({ requestId: input.requestId, items: [input.items[0]] }));
-    const flow = usePendingReceiving(); await flow.query(); flow.toggle(rows[0]); await flow.loadMore(); flow.toggle(rows[1]);
+    const flow = usePendingReceiving(); await flow.query(); await flow.toggle(rows[0]); await flow.loadMore(); await flow.toggle(rows[1]);
     expect(flow.selectedIds.value.size).toBe(2);
     flow.askNotShelve(); flow.reason.value = '复检'; await flow.confirmNotShelve();
     expect(flow.notice.value).toContain('回执'); expect(flow.pending.value?.input.items).toHaveLength(2);
@@ -140,9 +241,9 @@ describe('pending applications not shelving', () => {
   it('retries only the list when refreshing after a committed operation fails', async () => {
     vi.spyOn(api, 'query').mockResolvedValueOnce(page(rows)).mockRejectedValueOnce(new Error('连接中断')).mockResolvedValueOnce(page([]));
     const send = vi.spyOn(api, 'notShelve').mockImplementation(async input => ({ requestId: input.requestId }));
-    const flow = usePendingReceiving(); await flow.query(); flow.toggle(rows[0]); flow.askNotShelve();
+    const flow = usePendingReceiving(); await flow.query(); await flow.toggle(rows[0]); flow.askNotShelve();
     flow.reason.value = '复检'; await flow.confirmNotShelve();
-    expect(flow.notice.value).toContain('不予上架成功，清单刷新失败'); expect(flow.items.value).toEqual([]);
+    expect(flow.notice.value).toContain('不予上架成功（1 箱），清单刷新失败'); expect(flow.items.value).toEqual([]);
     expect(flow.pending.value).toBeNull(); await flow.retry(); expect(send).toHaveBeenCalledTimes(1);
   });
 });

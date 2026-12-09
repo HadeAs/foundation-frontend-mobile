@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import OperationNotice from '../../components/OperationNotice.vue';
 import { ref } from 'vue';
+import { onLoad } from '@dcloudio/uni-app';
 import ScanInput from '../../components/ScanInput.vue';
 import { useScanPageLifecycle } from '../../composables/useScanPageLifecycle';
 import { useKeyboardScanner } from '../../composables/useKeyboardScanner';
@@ -14,6 +15,9 @@ const flow = useWarehouseLogistics();
 const { options, scanCode, destination, candidates, choosing, detail, busy, disabled, canSubmit, notice, notify, clear, scan, openChoice, closeChoice, choose, openMaterials, closeMaterials, submit } = flow;
 const input = ref('');
 const isActive = useScanPageLifecycle(flow, input);
+onLoad(query => {
+  if (typeof query?.vehicleCode === 'string' && query.vehicleCode) void scan(query.vehicleCode, true);
+});
 async function handleScan(value: string) {
   if (!isActive() || disabled.value) return;
   input.value = '';

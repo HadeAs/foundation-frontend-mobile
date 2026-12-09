@@ -8,13 +8,14 @@ import { useWarehouseApplicationPending } from './useWarehouseApplicationPending
 export function useWarehouseApplication() {
   const object = shallowRef<ApplicationObject | null>(null);
   const detail = shallowRef<BoxMaterials | null>(null);
+  const completedVehicle = shallowRef<{ code: string; sapNos: string[] } | null>(null);
   const busy = ref(false);
   const writing = ref(false);
   const saved = useWarehouseApplicationPending();
   const { pending, storageError } = saved;
   const notice = ref<{ text: string; error: boolean } | null>(null);
-  const disabled = computed(() => busy.value || writing.value || !!detail.value || !!storageError.value);
-  const canSubmit = computed(() => !busy.value && !writing.value && !detail.value && !storageError.value &&
+  const disabled = computed(() => busy.value || writing.value || !!detail.value || !!completedVehicle.value || !!storageError.value);
+  const canSubmit = computed(() => !disabled.value &&
     (object.value ? object.value.eligibility.allowed && object.value.totalMaterialQuantity > 0 : !!pending.value));
   const orders = computed(() => {
     const groups = new Map<string, { quantity: number; boxes: Map<string, MaterialLine[]> }>();
@@ -43,8 +44,8 @@ export function useWarehouseApplication() {
   let generation = 0;
   let active = true;
   function notify(text: string, error = false) { notice.value = { text, error }; }
-  function resetView() { generation++; saved.select(null); object.value = null; detail.value = null; busy.value = false; notice.value = null; }
-  function clear() { if (!storageError.value && !writing.value) resetView(); }
+  function resetView() { generation++; saved.select(null); object.value = null; detail.value = null; completedVehicle.value = null; busy.value = false; notice.value = null; }
+  function clear() { if (!storageError.value && !writing.value && !completedVehicle.value) resetView(); }
   function pause() { active = false; }
   function dispose() { active = false; resetView(); }
   function resume() {
@@ -138,7 +139,11 @@ export function useWarehouseApplication() {
         if (!current()) return;
         resetView();
         const sapNos = Array.isArray(result?.sapDocumentNos) ? result.sapDocumentNos.filter(no => text(no)) : [];
-        notify(sapNos.length ? `缴库申请成功，缴库单号：${sapNos.join('、')}` : '缴库申请成功');
+        if (input.object.containerType === 'VEHICLE') {
+          completedVehicle.value = { code: input.object.containerCode, sapNos };
+        } else {
+          notify(sapNos.length ? `缴库申请成功，缴库单号：${sapNos.join('、')}` : '缴库申请成功');
+        }
       } catch (error) {
         if (!storageError.value) {
           // 408/409 can represent a partial SAP operation. Keep the original request for that container.
@@ -156,5 +161,5 @@ export function useWarehouseApplication() {
       finally { writing.value = false; }
     });
   }
-  return { pending, storageError, object, orders, detail, busy, writing, disabled, canSubmit, notice, notify, clear, pause, resume, dispose, scan, openMaterials, closeMaterials, submit };
+  return { pending, storageError, object, orders, detail, completedVehicle, busy, writing, disabled, canSubmit, notice, notify, clear, pause, resume, dispose, scan, openMaterials, closeMaterials, submit };
 }

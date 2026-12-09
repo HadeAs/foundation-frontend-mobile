@@ -4,6 +4,10 @@
 > 依据：`nari-logistics.openapi.json`，`info.x-design-revision=2026-10-19.1`（`info.version=1.0.0`）及本轮后端答复  
 > 状态：第1～5项仍有待补契约或后端实现；第6项删除边界已明确，真实联调另验。本文不修改 OpenAPI，不代表已经部署或现场联调通过。
 
+## 2026-12-09 缴库待接收按箱不予上架
+
+两项契约已补齐，PDA 已接入。剩余箱查询返回逐箱资格，单笔及跨申请写入均支持显式选箱。后端部署及 PDA 现场联调待验证。[核对结果](nari-not-shelving-box-contract-gaps.md)
+
 ## 2026-11-27 缴库待接收申请详情
 
 已明确。后端确认通过 `GET /api/v1/business/nari-warehouse-record-box` 查询缴库成功箱明细，按 `warehouseRecordId=applicationId` 获取原申请的全部记录。PDA 按物料编码和订单号合计板件数量。
