@@ -173,20 +173,26 @@ describe('离线物流原型工作台', () => {
     ['AGV-20260904-0015', 0, '调度正在处理中'],
     ['AGV-20260904-0018', 1, '当前运输单未挂起'],
     ['AGV-20260904-0017', 1, '任务已继续'],
-  ] as const)('运输单 %s 两种操作均可确认，提交后显示处理结果', async (id, index, result) => {
+  ] as const)('运输单 %s 按当前资格显示操作或原因', async (id, index, result) => {
     open('logistics-cancel');
     const actions = element(`[data-cancel-task="${id}"] .transport-actions`);
     const buttons = actions.querySelectorAll('button');
-    expect(actions.textContent).toBe('取消任务继续任务');
+    expect(Array.from(buttons, b => b.textContent)).toEqual(['取消任务', '继续任务']);
     expect(buttons[0].className).toBe(buttons[1].className);
-    expect(Array.from(buttons).every(b => !b.disabled)).toBe(true);
+    const allowed = id === 'AGV-20260904-0017';
+    expect(buttons[index].disabled).toBe(!allowed);
     const request = vi.fn();
     doc.addEventListener('nari-mock-request', request, true);
     buttons[index].click();
     expect(request).not.toHaveBeenCalled();
+    if (!allowed) {
+      expect(actions.textContent).toContain(result); expect(doc.querySelector('[data-modal-primary]')).toBeNull();
+      return;
+    }
     element('[data-modal-primary]').click();
     await vi.waitFor(() => expect(doc.querySelector('.nari-toast')?.textContent).toContain(result));
     expect(request).toHaveBeenCalledOnce();
+    expect(element(`[data-cancel-task="${id}"] [data-wb="resume-transport"]`).hasAttribute('disabled')).toBe(true);
   });
 
   it('地标查询按范围和楼层筛选并分页', () => {

@@ -125,7 +125,7 @@ describe('logistics cancellation 2026-10-12.1', () => {
   it.each([404, 408, 503, undefined])('persists the request before sending and never repeats an uncertain write after %s', async status => {
     const flow = await ready(); const cancel = vi.spyOn(api, 'cancel').mockImplementation(async (_id, input) => {
       const stored = [...storage.entries()].find(([key]) => key.startsWith('foundation.cancellations.real.'))![1] as { requestId: string }[];
-      expect(stored[0].requestId).toBe(input.requestId); throw status ? new ApiRequestError('结果未知', status) : new Error('网络异常');
+      expect(stored[0]).toMatchObject({ requestId: input.requestId, version: input.version }); throw status ? new ApiRequestError('结果未知', status) : new Error('网络异常');
     });
     await flow.confirm(); const id = flow.attempts.value[0].requestId; await vi.advanceTimersByTimeAsync(10000); flow.pause();
     vi.mocked(api.query).mockResolvedValue(page([])); await flow.resume(); expect(flow.attempts.value[0].requestId).toBe(id);
@@ -155,6 +155,7 @@ describe('logistics cancellation 2026-10-12.1', () => {
     await flow.query(); await flow.refresh(); await flow.loadMore(); await flow.retry(); expect(query).not.toHaveBeenCalled();
     flow.close(); flow.pause(); await flow.query(); await flow.refresh(); await flow.loadMore(); await flow.retry();
     flow.open(task()); const cancel = vi.spyOn(api, 'cancel'); await flow.confirm(); expect(query).not.toHaveBeenCalled(); expect(cancel).not.toHaveBeenCalled();
+    query.mockResolvedValue(page([task(), task(2)]));
     await flow.resume(); flow.open(flow.items.value[0]); cancel.mockImplementation(async (id, input) => receipt(id, input.requestId)); await flow.confirm();
     flow.open(task(2)); const result = vi.spyOn(api, 'result').mockImplementation(async (id, requestId) => receipt(id, requestId, 'CANCELLED'));
     await vi.advanceTimersByTimeAsync(10000); expect(result).not.toHaveBeenCalled(); flow.close(); await vi.advanceTimersByTimeAsync(3000);
@@ -205,27 +206,103 @@ describe('logistics cancellation 2026-10-12.1', () => {
     const flow = await ready(); const query = vi.mocked(api.query); query.mockClear(); const cancel = vi.spyOn(api, 'cancel');
     seedTestSession('other-account'); await flow.confirm(); await flow.refresh(); expect(cancel).not.toHaveBeenCalled(); expect(query).not.toHaveBeenCalled();
   });
-  it.each(['cancel', 'resume'] as const)('submits %s after confirmation even when both list eligibility hints are negative', async action => {
-    const row = task();
-    row.cancelEligibility = { allowed: false, reason: '列表取消原因' };
-    row.resumeEligibility = { allowed: false, reason: '列表继续原因' };
-    vi.spyOn(api, 'query').mockResolvedValue(page([row]));
-    const submit = vi.spyOn(api, action).mockRejectedValue(new ApiRequestError('后端提交时返回的原因', 400));
+  it.each(['cancel', 'resume'] as const)('discards a rejected %s request and requires confirmation with a new UUID and task version', async action => {
+    const old = { ...task(), version: 20, status: 'HUNG' as const, resumeEligibility: { allowed: true, reason: null } };
+    const fresh = { ...old, version: 21, container: { ...old.container, version: 80 } };
+    const list = vi.spyOn(api, 'query').mockResolvedValueOnce(page([old])).mockResolvedValue(page([fresh]));
+    const write = vi.spyOn(api, action).mockRejectedValueOnce(new ApiRequestError('运输单版本冲突', 409));
+    if (action === 'cancel') {
+      vi.mocked(api.cancel).mockImplementation(async (id, input) => receipt(id, input.requestId, 'CANCELLED'));
+    } else {
+      vi.mocked(api.resume).mockImplementation(async (id, input) => ({
+        taskId: id, taskNo: fresh.taskNo, requestId: input.requestId, status: 'RUNNING', resumeStatus: 'RESUMED',
+        processedTime: '2026-12-09T03:00:00Z'
+      }));
+    }
+    const flow = makeFlow(); flow.keyword.value = 'WL'; await flow.query(); flow.keyword.value = '未应用';
+    flow.open(old, action); await Promise.all([flow.confirm(), flow.confirm()]);
+    expect(write).toHaveBeenCalledTimes(1); expect(list.mock.lastCall).toEqual(['WL', 1]);
+    expect(flow.notice.value?.message).toBe('运输单状态已更新，请核对后重新操作');
+    expect(flow.attempts.value).toEqual([]); expect(flow.selected.value).toBeNull();
+    expect(flow.items.value[0].version).toBe(21);
+    const reopened = makeFlow(); await reopened.resume(); await reopened.confirm();
+    expect(reopened.attempts.value).toEqual([]); expect(write).toHaveBeenCalledTimes(1);
+    reopened.open(old, action); expect(reopened.selected.value?.version).toBe(21);
+    await reopened.confirm();
+    const [first, second] = write.mock.calls;
+    expect(first[1].version).toBe(20); expect(second[1].version).toBe(21);
+    expect(second[1].requestId).not.toBe(first[1].requestId);
+    expect(reopened.notice.value?.error).toBe(false); expect(reopened.attempts.value).toEqual([]);
+  });
+  it('requires a second confirmation if the task changes while its dialog is open', async () => {
+    const old = { ...task(), version: 20 }; const latest = { ...old, version: 21 };
+    vi.spyOn(api, 'query').mockResolvedValueOnce(page([old])).mockResolvedValueOnce(page([latest]));
+    const write = vi.spyOn(api, 'cancel');
+    const flow = makeFlow(); await flow.query(); flow.open(old);
+    await flow.resume(); await flow.confirm();
+    expect(flow.selected.value).toBeNull(); expect(flow.attempts.value).toEqual([]);
+    expect(flow.notice.value?.message).toBe('运输单状态已更新，请核对后重新操作');
+    expect(write).not.toHaveBeenCalled();
+    flow.open(old); expect(flow.selected.value?.version).toBe(21);
+  });
+  it('keeps an unknown resume unchanged across a newer list version, then clears it on a definite replay conflict', async () => {
+    const old = { ...task(), version: 20, status: 'HUNG' as const, resumeEligibility: { allowed: true, reason: null } };
+    const fresh = { ...old, version: 21 };
+    vi.spyOn(api, 'query').mockResolvedValueOnce(page([old])).mockResolvedValue(page([fresh]));
+    const write = vi.spyOn(api, 'resume').mockRejectedValueOnce(new Error('网络超时'))
+      .mockRejectedValueOnce(new ApiRequestError('运输单版本已变化', 409))
+      .mockImplementation(async (id, input) => ({ taskId: id, taskNo: old.taskNo, requestId: input.requestId, status: 'RUNNING',
+        resumeStatus: 'RESUMED', processedTime: '2026-12-09T03:00:00Z' }));
+    const flow = makeFlow(); await flow.query(); flow.open(old, 'resume'); await flow.confirm(); flow.pause();
+    const reopened = makeFlow(); await reopened.resume();
+    expect(reopened.items.value[0].version).toBe(21); expect(write).toHaveBeenCalledTimes(1);
+    expect(reopened.attempts.value[0]).toMatchObject(write.mock.calls[0][1]);
+    await reopened.check(old.taskId);
+    expect(write.mock.calls[1]).toEqual(write.mock.calls[0]); expect(reopened.attempts.value).toEqual([]);
+    reopened.open(old, 'resume'); await reopened.confirm();
+    expect(write.mock.calls[2][1].requestId).not.toBe(write.mock.calls[0][1].requestId);
+    expect(write.mock.calls[2][1].version).toBe(21);
+  });
+  it('keeps stale rows unavailable after a failed conflict refresh and does not write on list retry', async () => {
+    const list = vi.spyOn(api, 'query').mockResolvedValueOnce(page()).mockRejectedValueOnce(new Error('刷新失败')).mockResolvedValueOnce(page([]));
+    const write = vi.spyOn(api, 'cancel').mockRejectedValue(new ApiRequestError('版本已变化', 409));
+    const flow = makeFlow(); await flow.query(); flow.open(task()); await flow.confirm();
+    expect(flow.error.value).toBe('刷新失败'); expect(flow.items.value).toEqual([]);
+    expect(flow.notice.value?.message).toBe('运输单状态已更新，请核对后重新操作');
+    flow.open(task()); await flow.confirm(); await flow.retry();
+    expect(flow.selected.value).toBeNull(); expect(write).toHaveBeenCalledOnce(); expect(list).toHaveBeenCalledTimes(3);
+  });
+  it('drops completed, cancelled and failed rows even on an overlapping list page', async () => {
+    const rows = [task(1), task(2), task(3)];
+    const statuses = ['COMPLETED', 'CANCELLED', 'FAILED'] as const;
+    vi.spyOn(api, 'query').mockResolvedValueOnce(page(rows, 1, 24)).mockResolvedValueOnce(page([
+      ...rows.map((r, i) => ({ ...r, status: statuses[i] })), task(4)
+    ], 2, 24));
+    const flow = makeFlow(); await flow.query(); await flow.loadMore();
+    expect(flow.items.value).toEqual([task(4)]); flow.open(rows[0]); expect(flow.selected.value).toBeNull();
+  });
+  it('disables ineligible actions, displays server reasons and updates both buttons on refresh', async () => {
+    const row = task(); row.cancelEligibility = { allowed: false, reason: '调度正在取货' };
+    const latest = { ...row, version: 8, status: 'HUNG' as const, statusName: '挂起',
+      cancelEligibility: { allowed: true, reason: null }, resumeEligibility: { allowed: true, reason: null } };
+    const running = { ...latest, version: 9, status: 'RUNNING' as const, statusName: '执行中' };
+    vi.spyOn(api, 'query').mockResolvedValueOnce(page([row])).mockResolvedValueOnce(page([latest])).mockResolvedValue(page([running]));
+    let reject!: (err: Error) => void;
+    const write = vi.spyOn(api, 'resume').mockReturnValueOnce(new Promise((_resolve, fail) => { reject = fail; }));
     const wrapper = mount(CancellationPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
     try {
       hooks.show.forEach(fn => fn()); await flushPromises();
-      const buttons = wrapper.findAll('.task-actions button');
-      expect(buttons.map(b => b.text())).toEqual(['取消任务', '继续任务']);
-      expect(buttons[0].classes()).toEqual(buttons[1].classes());
-      expect(buttons.every(b => b.attributes('disabled') === undefined)).toBe(true);
-      expect(wrapper.get('.task-actions').text()).toBe('取消任务继续任务');
-      await buttons[action === 'cancel' ? 0 : 1].trigger('tap');
-      expect(wrapper.get('.modal-title').text()).toBe(action === 'cancel' ? '确认取消任务' : '确认继续任务');
-      expect(submit).not.toHaveBeenCalled();
-      await wrapper.get('.modal-actions button:last-child').trigger('tap'); await flushPromises();
-      expect(submit).toHaveBeenCalledOnce();
-      expect(submit).toHaveBeenCalledWith(row.taskId, { version: row.version, requestId: expect.any(String) });
-      expect(wrapper.text()).toContain('后端提交时返回的原因');
+      const buttons = () => wrapper.findAll('.task-actions button');
+      expect(buttons().every(b => b.attributes('disabled') !== undefined)).toBe(true);
+      expect(wrapper.text()).toContain('调度正在取货'); expect(wrapper.text()).toContain('仅挂起时可继续');
+      await buttons()[1].trigger('tap'); expect(wrapper.find('.modal-mask').exists()).toBe(false);
+      wrapper.findComponent(ScanInput).vm.$emit('clear'); await flushPromises();
+      expect(buttons().every(b => b.attributes('disabled') === undefined)).toBe(true);
+      await buttons()[1].trigger('tap'); await wrapper.get('.modal-actions button:last-child').trigger('tap');
+      expect(buttons()[1].attributes('disabled')).toBeDefined(); expect(write).toHaveBeenCalledOnce();
+      reject(new ApiRequestError('运输单版本冲突', 409)); await flushPromises();
+      expect(buttons()[1].attributes('disabled')).toBeDefined(); expect(buttons()[0].attributes('disabled')).toBeUndefined();
+      expect(wrapper.text()).toContain('运输单正在执行中');
     } finally { wrapper.unmount(); }
   });
   it('renders unassigned AGV, keeps action buttons visible, and clears confirmation/scan events when hidden', async () => {

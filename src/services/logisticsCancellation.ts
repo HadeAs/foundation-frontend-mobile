@@ -5,7 +5,7 @@ import type { LocationOperation } from './locationBinding';
 interface ActionEligibility { allowed: boolean; reason: string | null }
 export interface TransportTask extends Pick<LogisticsTask, 'taskId' | 'taskNo' | 'version' | 'vendor' | 'origin' | 'destination' | 'statusName' | 'triggerMode' | 'createdTime'> {
   taskType: string;
-  status: 'QUEUED' | 'DISPATCHING' | 'ACCEPTED' | 'RUNNING' | 'HUNG' | 'UNKNOWN';
+  status: LogisticsTask['status'] | 'HUNG';
   container: { containerType: string; containerCode: string; containerName?: string | null; version: number; location?: LogisticsTask['origin']; contentState?: string; runtimeUsage?: string | null };
   agvCode?: string | null; agvName?: string | null;
   resumeEligibility: ActionEligibility; cancelEligibility: ActionEligibility;

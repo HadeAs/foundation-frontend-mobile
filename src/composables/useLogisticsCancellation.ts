@@ -9,6 +9,17 @@ interface Attempt {
   status: 'ACCEPTED' | 'UNKNOWN'; reason: string; action?: 'resume'; version?: number;
 }
 
+const versionConflictNotice = '运输单状态已更新，请核对后重新操作';
+const terminalStatuses = new Set(['COMPLETED', 'CANCELLED', 'FAILED']);
+type Action = 'cancel' | 'resume';
+
+function unavailableReason(task: TransportTask, action: Action) {
+  const eligibility = action === 'resume' ? task.resumeEligibility : task.cancelEligibility;
+  if (action === 'resume' && task.status === 'RUNNING') return eligibility?.reason || '运输单正在执行中';
+  if (eligibility?.allowed === true) return '';
+  return eligibility?.reason || (action === 'resume' ? '当前不可继续任务' : '当前不可取消任务');
+}
+
 export function useLogisticsCancellation() {
   const keyword = ref('');
   const items = ref<TransportTask[]>([]);
@@ -51,7 +62,7 @@ export function useLogisticsCancellation() {
       if (stored === '' || stored === undefined) { attempts.value = []; storageError.value = false; return; }
       if (!Array.isArray(stored) || !stored.every((item: Attempt) => item && identifier(item.taskId) && text(item.taskNo) &&
         typeof item.requestId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.requestId) &&
-        (item.action === undefined || (item.action === 'resume' && version(item.version) && item.status === 'UNKNOWN')) && ['ACCEPTED', 'UNKNOWN'].includes(item.status) && typeof item.reason === 'string') ||
+        (item.action === undefined ? item.version === undefined || version(item.version) : item.action === 'resume' && version(item.version) && item.status === 'UNKNOWN') && ['ACCEPTED', 'UNKNOWN'].includes(item.status) && typeof item.reason === 'string') ||
         new Set(stored.map(item => item.taskId)).size !== stored.length || new Set(stored.map(item => item.requestId)).size !== stored.length) {
         throw new Error('本地取消记录异常，请保留记录并核实，勿重复取消');
       }
@@ -91,9 +102,13 @@ export function useLogisticsCancellation() {
           !Number.isSafeInteger(result.total) || result.total < 0 || !version(result.pages, 0) || result.pages !== Math.ceil(result.total / result.size) ||
           result.records.length > Math.min(result.size, Math.max(0, result.total - (target - 1) * result.size)) ||
           new Set(result.records.map(task => task?.taskId)).size !== result.records.length) throw new Error('分页数据异常，请刷新后重试');
-      if (!result.records.every(validTask)) throw new Error('任务信息不完整，请刷新后重试');
       const merged = new Map((target === 1 ? [] : items.value).map((task) => [task.taskId, task]));
-      result.records.forEach((task) => merged.set(task.taskId, task));
+      for (const task of result.records) {
+        if (!identifier(task?.taskId)) throw new Error('任务信息不完整，请刷新后重试');
+        if (terminalStatuses.has(task.status)) merged.delete(task.taskId);
+        else if (validTask(task)) merged.set(task.taskId, task);
+        else throw new Error('任务信息不完整，请刷新后重试');
+      }
       items.value = [...merged.values()]; total.value = result.total;
       page.value = target; pages.value = result.pages;
     } catch (cause) {
@@ -150,6 +165,16 @@ export function useLogisticsCancellation() {
     } else if (result.cancelStatus === 'FAILED') message(result.reason!);
     else if (result.cancelStatus === 'UNKNOWN') message(result.reason!);
   }
+  async function refreshAfterConflict(attempt: Attempt, current: () => boolean) {
+    try { save(attempts.value.filter(row => row.requestId !== attempt.requestId)); }
+    catch (cause) { if (current()) message((cause as Error).message); return; }
+    if (!current()) return;
+    selected.value = null;
+    // If reloading fails, the stale row must not allow another submission.
+    items.value = items.value.filter(row => row.taskId !== attempt.taskId);
+    await load(1);
+    if (current()) message(versionConflictNotice);
+  }
   async function continueTask(attempt: Attempt, current: () => boolean, replay = false) {
     try {
       const result = await api.resume(attempt.taskId, { requestId: attempt.requestId, version: attempt.version! });
@@ -160,18 +185,23 @@ export function useLogisticsCancellation() {
       save(attempts.value.filter(row => row.requestId !== attempt.requestId));
       if (current()) message(result.resumeStatus === 'RESUMED' ? '任务已继续' : '运输单已进入终态', false);
     } catch (cause) {
+      if (cause instanceof ApiRequestError && cause.statusCode === 409) {
+        await refreshAfterConflict(attempt, current);
+        return;
+      }
       if (!replay && cause instanceof ApiRequestError && [400, 401, 403].includes(cause.statusCode)) {
         save(attempts.value.filter(row => row.requestId !== attempt.requestId));
         if (current()) message(cause.message);
-        return;
+      } else {
+        const row = attempts.value.find(item => item.requestId === attempt.requestId);
+        if (row) {
+          row.reason = cause instanceof Error ? cause.message : '继续任务结果待核实';
+          try { save(); } catch { /* Preserve the initial durable request. */ }
+          if (current()) message(row.reason);
+        }
       }
-      const row = attempts.value.find(item => item.requestId === attempt.requestId);
-      if (row) {
-        row.reason = cause instanceof Error ? cause.message : '继续任务结果待核实';
-        try { save(); } catch { /* Preserve the initial durable request. */ }
-        if (current()) message(row.reason);
-      }
-    } finally { if (current()) await load(1); }
+    }
+    if (current()) await load(1);
   }
   async function check(taskId: string) {
     const attempt = attempts.value.find((item) => item.taskId === taskId);
@@ -192,22 +222,30 @@ export function useLogisticsCancellation() {
       }
     } finally { checking.value = checking.value.filter((id) => id !== taskId); schedule(); }
   }
-  function open(task: TransportTask, action: 'cancel' | 'resume' = 'cancel') {
-    if (!available() || selected.value || !validTask(task)) return;
+  function open(row: TransportTask, action: Action = 'cancel') {
+    if (!available() || selected.value) return;
     if (storageError.value) { message('操作记录暂不可用，请重新进入页面核实原请求'); return; }
-    if (isPending(task.taskId)) { message('该运输单有待核实的请求，请先核实原请求结果'); return; }
+    if (isPending(row.taskId)) { message('该运输单有待核实的请求，请先核实原请求结果'); return; }
     if (disabled.value) { message('正在处理请求，请稍候再试'); return; }
+    const task = items.value.find(item => item.taskId === row.taskId);
+    if (!task) { message(versionConflictNotice); return; }
+    const reason = unavailableReason(task, action);
+    if (reason) { message(reason); return; }
     clearTimeout(timer); notice.value = null; selectedAction.value = action; selected.value = task;
   }
   function close() { if (!submitting.value) { selected.value = null; schedule(); } }
   async function confirm() {
-    const task = selected.value;
-    if (!available() || storageError.value || loading.value || checking.value.length || !task || submitting.value || isPending(task.taskId) || !validTask(task)) return;
+    const reviewed = selected.value;
+    if (!available() || storageError.value || loading.value || checking.value.length || !reviewed || submitting.value || isPending(reviewed.taskId)) return;
+    const task = items.value.find(item => item.taskId === reviewed.taskId);
+    if (!task || task.version !== reviewed.version) { close(); message(versionConflictNotice); return; }
+    const reason = unavailableReason(task, selectedAction.value);
+    if (reason) { close(); message(reason); return; }
     const generation = visibility;
     const visible = () => available() && generation === visibility;
     submitting.value = task.taskId;
-    const attempt: Attempt = { taskId: task.taskId, taskNo: task.taskNo, requestId: requestId(), status: 'UNKNOWN', reason: '提交中，正在确认取消结果' };
-    if (selectedAction.value === 'resume') Object.assign(attempt, { action: 'resume', version: task.version, reason: '继续任务结果待核实' });
+    const attempt: Attempt = { taskId: task.taskId, taskNo: task.taskNo, version: task.version, requestId: requestId(), status: 'UNKNOWN', reason: '提交中，正在确认取消结果' };
+    if (selectedAction.value === 'resume') Object.assign(attempt, { action: 'resume', reason: '继续任务结果待核实' });
     attempts.value.push(attempt);
     // Use the reactive item so async results also update the result card.
     const current = attempts.value[attempts.value.length - 1];
@@ -225,6 +263,10 @@ export function useLogisticsCancellation() {
       if (visible()) selected.value = null;
       await applyResult(current, result, false, visible);
     } catch (cause) {
+      if (cause instanceof ApiRequestError && cause.statusCode === 409) {
+        await refreshAfterConflict(current, visible);
+        return;
+      }
       // 404 cannot prove that cancellation was never sent. Keep its original correlation as well.
       if (cause instanceof ApiRequestError && cause.statusCode >= 400 && cause.statusCode < 500 && ![404, 408].includes(cause.statusCode)) {
         try { save(attempts.value.filter((item) => item.requestId !== current.requestId)); } catch { /* Preserve pending IDs if local storage is unavailable. */ }
@@ -244,5 +286,5 @@ export function useLogisticsCancellation() {
     restore(); refreshing.value = true; await load(1); schedule();
   }
   return { keyword, items, total, loading, refreshing, error, notice, selected, selectedAction, submitting, checking, attempts, disabled, storageError,
-    hasMore, page, query, refresh, loadMore, retry, isPending, open, close, confirm, check, pause, resume };
+    hasMore, page, query, refresh, loadMore, retry, isPending, unavailableReason, open, close, confirm, check, pause, resume };
 }

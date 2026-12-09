@@ -1704,11 +1704,12 @@
       }
       #nari-logistics-prototype [data-cancel-task] {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-columns: minmax(0, 1fr) fit-content(45%);
         column-gap: 5px;
         align-items: center;
       }
       .transport-actions { display: flex; flex-direction: column; gap: 4px; }
+      .transport-actions small { color: #47686f; overflow-wrap: anywhere; }
       #nari-logistics-prototype .landmark-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .landmark-filters select { min-width: 0; width: 100%; }
       #nari-logistics-prototype [data-cancel-task] .nari-task-card-head {
@@ -3318,6 +3319,7 @@
             var tasks = state.cancelTasks;
             var cards = tasks.items
               .map(function (task) {
+                const blocked = state.busy || cancellationRequests.has(task.id);
                 return (
                   '<div class="nari-task-card" data-cancel-task="' +
                   escapeText(task.id) +
@@ -3344,8 +3346,10 @@
                   escapeText(task.createdAt) +
                   '</span></div>' +
                   '<div class="transport-actions"><button type="button" class="nari-danger-action" data-action="cancel-logistics" data-task-id="' +
-                  escapeText(task.id) + '">取消任务</button>' +
-                  button('resume-transport', '继续任务', 'nari-danger-action', false, task.id) +
+                  escapeText(task.id) + '"' + (blocked || task.cancelReason ? ' disabled' : '') + '>取消任务</button>' +
+                  (task.cancelReason ? '<small>' + escapeText(task.cancelReason) + '</small>' : '') +
+                  button('resume-transport', '继续任务', 'nari-danger-action', blocked || !!task.resumeReason, task.id) +
+                  (task.resumeReason ? '<small>' + escapeText(task.resumeReason) + '</small>' : '') +
                   (cancellationRequests.has(task.id) ? button('verify-cancel', '核实取消结果', 'wb-link', false, task.id) : '') +
                   '</div></div>'
                 );
@@ -4131,7 +4135,7 @@
               object: 'CON-NR-0098',
               origin: 'KW-01-01',
               destination: 'JBT-02-01',
-              status: '待执行',
+              status: '待执行', resumeReason: '当前运输单未挂起',
               method: '人工发起',
               createdAt: '2026-09-04 09:26:18',
             },
@@ -4157,7 +4161,7 @@
               object: 'CON-HK-2086',
               origin: 'JBT-01-02',
               destination: 'KW-05-01',
-              status: '待执行',
+              status: '待执行', resumeReason: '当前运输单未挂起',
               method: '人工发起',
               createdAt: '2026-09-04 08:57:06',
             },
@@ -4170,7 +4174,7 @@
               object: 'CON-NR-0106',
               origin: 'KW-04-01',
               destination: 'JBT-03-01',
-              status: '等待调度',
+              status: '等待调度', cancelReason: '调度正在处理中', resumeReason: '当前运输单未挂起',
               method: '人工发起',
               createdAt: '2026-09-04 08:42:31',
             },
@@ -5213,7 +5217,7 @@
                     return mockRequest(resume ? 'logistics-resume' : 'logistics-cancel', { taskId }, true);
                   },
                   function () {
-                    if (resume) cancelTaskFixtures.find(item => item.id === taskId).status = '运行中';
+                    if (resume) Object.assign(cancelTaskFixtures.find(item => item.id === taskId), { status: '运行中', resumeReason: '运输单正在执行中' });
                     else if (pendingCancel) cancellationRequests.add(taskId);
                     else cancelTaskFixtures = cancelTaskFixtures.filter(item => item.id !== taskId);
                     applyCancelFilters();
@@ -6259,7 +6263,7 @@
             ],
             'logistics-create': ['扫载具或起始位置，核对运输信息。', '选择可达目标并创建任务，也可根据回库资格直接回库。'],
             'empty-carrier-call': ['扫描目标位置。', '选择起始位置，核对其空载具后确认呼叫。'],
-            'logistics-cancel': ['查询未完成运输单。', '选择取消或继续任务，确认提交后查看处理结果。'],
+            'logistics-cancel': ['查询未完成运输单。', '按当前资格选择取消或继续；版本冲突后核对最新状态，再次确认。'],
             'landmark-query': ['按楼层和地标范围筛选。', '查看空闲、占用、预占或未知状态，加载更多地标。'],
             'traffic-control': ['按区域或状态查询。', '空闲区域可锁定，占用区域可释放，操作需二次确认。'],
             'warehouse-send': ['扫描料车或已绑料车的位置。', '核对推荐目标，确认创建到库房的物流任务。'],

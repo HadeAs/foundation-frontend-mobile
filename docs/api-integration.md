@@ -10,7 +10,7 @@
 
 该次接入契约为 `2026-11-25.receiving-v97.2`。以下路径相对 `/api/v1/business/nari-logistics`。
 
-- 运输单管理使用 `GET /logistics/tasks/unfinished` 分页查询。列表中的 `cancelEligibility` 和 `resumeEligibility` 不限制点击。确认后调用对应接口，以提交响应为准。继续调用 `POST /logistics/tasks/{taskId}/resume`，结果未知时沿用该操作人、请求 UUID 和原版本核实。
+- 运输单管理使用 `GET /logistics/tasks/unfinished` 分页查询，按 `taskId` 更新状态、运输单版本及两项操作资格。确认取消或继续时使用当前行的 `version`。写请求收到 HTTP 409 版本冲突后清除该请求，刷新清单，再次确认时生成新 UUID。超时或断网时取消按原 UUID 查询取消回执，继续以原请求体重放 `POST /logistics/tasks/{taskId}/resume`。
 - 缴库接收和线边入库成功后，确认解绑调用 `POST /receiving/confirm-vehicle-release`。请求使用独立 UUID，`receivingRequestId` 来自原成功写请求，重试继续使用这两个标识。
 - 地标查询调用 `GET /locations/status`，传 `scope=ALL`（全部）或 `scope=STANDARD`（斯坦德潜伏车）。全部楼层省略 `floorNumber`，指定楼层传 1～4，每页 20 条，保留服务端排序。
 - 缴库待接收详情使用独立路径 `GET /api/v1/business/nari-warehouse-record-box`。以清单中的 `applicationId` 原文传入 `warehouseRecordId`，从第 1 页开始，每页 100 条，按 `id ASC` 排序。读完全部页后，按 `materialCode` 和 `orderNo` 合计 `quantity`。

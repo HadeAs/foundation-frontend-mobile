@@ -87,8 +87,10 @@ function goBack() { uni.navigateBack({ delta: 1 }); }
                   <text>发起方式</text><text>{{ triggerModeName(task.triggerMode) }}</text>
                 </view>
                 <view class="task-actions">
-                  <button class="danger small" @tap="flow.open(task)">取消任务</button>
-                  <button class="danger small" @tap="flow.open(task, 'resume')">继续任务</button>
+                  <button class="danger small" :disabled="scanDisabled || storageError || flow.isPending(task.taskId) || !!flow.unavailableReason(task, 'cancel')" @tap="flow.open(task)">取消任务</button>
+                  <text v-if="flow.unavailableReason(task, 'cancel')" class="action-reason">{{ flow.unavailableReason(task, 'cancel') }}</text>
+                  <button class="danger small" :disabled="scanDisabled || storageError || flow.isPending(task.taskId) || !!flow.unavailableReason(task, 'resume')" @tap="flow.open(task, 'resume')">继续任务</button>
+                  <text v-if="flow.unavailableReason(task, 'resume')" class="action-reason">{{ flow.unavailableReason(task, 'resume') }}</text>
                 </view>
               </view>
               <text class="label">发起时间</text><text>{{ displayTaskTime(task.createdTime) }}</text>
@@ -114,7 +116,8 @@ function goBack() { uni.navigateBack({ delta: 1 }); }
 </template>
 
 <style scoped lang="scss">
-.task-actions { display: flex; flex-direction: column; gap: 6rpx; }
+.task-actions { display: flex; flex-direction: column; gap: 6rpx; max-width: 45%; }
+.action-reason { color: #47686f; font-size: 22rpx; }
 .cancellation-page { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; padding-top: var(--status-bar-height, 0px); color: #254b54; }
 .app-nav { flex-shrink: 0; height: 88rpx; grid-template-columns: 104rpx 1fr 104rpx; padding: 0 16rpx; gap: 0; }
 .app-nav__title { font-size: 32rpx; }

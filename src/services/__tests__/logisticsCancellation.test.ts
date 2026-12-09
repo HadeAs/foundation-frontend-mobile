@@ -60,7 +60,7 @@ describe('logistics cancellation', () => {
     storage.delete(realKey);
     expect(flow().attempts.value).toHaveLength(0);
     const task = state.items.value[0];
-    const real = flow();
+    const real = flow(); real.keyword.value = 'CANCEL-UNKNOWN'; await finish(real.query());
     const cancel = vi.spyOn(api, 'cancel').mockImplementationOnce(async (taskId, input) => ({
       taskId, taskNo: task.taskNo, requestId: input.requestId, cancelStatus: 'UNKNOWN', reason: '结果未知', processedTime: new Date().toISOString()
     }));
