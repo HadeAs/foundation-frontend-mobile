@@ -1710,8 +1710,32 @@
       }
       .transport-actions { display: flex; flex-direction: column; gap: 4px; }
       .transport-actions small { color: #47686f; overflow-wrap: anywhere; }
-      #nari-logistics-prototype .landmark-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .landmark-filters select { min-width: 0; width: 100%; }
+      #nari-logistics-prototype .landmark-board { padding: 0; background: #fff; }
+      .landmark-floors { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid #d9e6e5; }
+      .landmark-floors button { min-height: 42px; position: relative; border: 0; background: white; font: inherit; color: #506c70; }
+      .landmark-floors button[aria-pressed="true"] { color: #087577; font-weight: 700; }
+      .landmark-floors button[aria-pressed="true"]::after { content: ''; position: absolute; bottom: 0; left: 24%; right: 24%; height: 3px; border-radius: 2px; background: #0d9496; }
+      .landmark-tools, .landmark-footer { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 9px; }
+      .landmark-tools { border-bottom: 1px solid #e5ecec; }
+      .landmark-tools select { max-width: 70%; min-height: 32px; padding: 0 5px; font: inherit; border: 0; color: #284c51; background: #fff; }
+      .landmark-tools output { font-size: 12px; color: #506c70; }
+      #nari-logistics-prototype .landmark-board > .nari-list-scroll { flex: 1; padding: 0 8px 10px; }
+      .landmark-group h3 { margin: 14px 0 7px; font-size: 13px; line-height: 1.4; color: #36575c; }
+      .landmark-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; list-style: none; padding: 0; margin: 0; }
+      .landmark-free { --fill: #b5e5c3; --ink: #123e26; --strip: #23704a; }
+      .landmark-occupied { --fill: #f7d675; --ink: #483608; --strip: #80590b; }
+      .landmark-reserved { --fill: #c1dfef; --ink: #183e54; --strip: #346782; }
+      .landmark-unknown { --fill: #e2e6e6; --ink: #384745; --strip: #5c6b69; }
+      .landmark-tile { display: grid; grid-template-columns: 14px minmax(0,1fr); align-items: stretch; min-height: 50px; border-radius: 5px; overflow: hidden; background: var(--fill); color: var(--ink); }
+      .landmark-tile .tile-state { display: grid; place-content: center; writing-mode: vertical-rl; background: var(--strip); color: #fff; font-size: 10px; letter-spacing: 1px; }
+      .tile-info { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 5px 4px; overflow-wrap: anywhere; }
+      .tile-info strong { font-size: 12px; line-height: 1.35; }
+      .tile-info small { font-size: 11px; line-height: 1.25; font-variant-numeric: tabular-nums; }
+      .landmark-footer { min-height: 39px; border-top: 1px solid #d9e6e5; }
+      .landmark-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: 11px; color: #405c60; }
+      .landmark-legend span { display: inline-flex; align-items: center; gap: 4px; }
+      .landmark-legend span::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--fill); border: 1px solid var(--strip); }
+      #nari-logistics-prototype .landmark-refresh { justify-self: end; min-height: 36px; min-width: 36px; margin: 0; padding: 0; background: transparent; border: 0; color: white; font-size: 23px; }
       #nari-logistics-prototype [data-cancel-task] .nari-task-card-head {
         grid-column: 1/-1;
       }
@@ -1971,7 +1995,7 @@
                 ? '<span></span>'
                 : '<button type="button" class="nari-back" data-back>‹ 返回</button>',
               '<div class="nari-appbar-title">' + title + '</div>',
-              '<span></span>',
+              state.screen === 'landmark-query' ? '<button class="landmark-refresh" data-wb="refresh-landmarks" aria-label="刷新地标">↻</button>' : '<span></span>',
               '</div>',
             ].join('');
           }
@@ -3298,22 +3322,47 @@
             );
           }
 
-          const landmarkFilter = { floor: '', scope: '', limit: 20 };
-          const landmarks = Array.from({ length: 32 }, (_, i) => ({
-            floor: 1 + Math.floor(i / 8), code: 'LM-' + (1 + Math.floor(i / 8)) + 'F-' + String(1 + i % 8).padStart(2, '0'),
-            name: ['线边暂存位', '接收接驳位', '周转等待位', '装配工位'][i % 4], standard: i % 2 === 0,
-            status: ['空闲', '占用', '预占', '未知'][i % 4],
-          }));
+          const landmarkFilter = { floor: 1, scope: '' };
+          const landmarkFloors = ['一楼', '二楼', '三楼', '四楼'];
+          const landmarkStates = { free: '空闲', occupied: '占用', reserved: '预占', unknown: '未知' };
+          // Area names are prototype examples. The current status API only identifies the floor.
+          const landmarks = Array.from({ length: 96 }, (_, i) => {
+            const floor = Math.floor(i / 24) + 1, index = i % 24;
+            const area = index < 6 ? 0 : index < 14 ? 1 : 2;
+            const slot = index - [0, 6, 14][area] + 1;
+            return {
+              floor, area: floor === 4 ? '' : ['板件调试区', '库房接收区', '线边暂存区'][area],
+              name: ['板件待调试', '库房接收位', '线边暂存位'][area] + ' ' + slot,
+              code: floor + 'F0' + (area + 1) + '-01-' + String(slot).padStart(3, '0'),
+              standard: i % 2 === 0, status: ['occupied', 'occupied', 'free', 'free', 'reserved', 'unknown', 'free'][i % 7],
+            };
+          });
           function landmarkScreen() {
             const f = landmarkFilter;
-            const rows = landmarks.filter(row => (!f.floor || row.floor === Number(f.floor)) && (!f.scope || row.standard));
-            const select = (key, label, choices) => '<select class="nari-input" aria-label="' + label + '" data-landmark="' + key + '">' +
-              choices.map(([val, name]) => '<option value="' + val + '"' + (f[key] === val ? ' selected' : '') + '>' + name + '</option>').join('') + '</select>';
-            return page('<div class="nari-task-filters landmark-filters">' + select('scope', '地标范围', [['', '全部地标'], ['STANDARD', '斯坦德潜伏车地标']]) +
-              select('floor', '楼层', [['', '全部楼层'], ...[1,2,3,4].map(n => [String(n), n + ' 楼'])]) + '</div>' +
-              panel('地标', rows.length + ' 个', rows.slice(0, f.limit).map(row => '<div class="wb-card"><div class="wb-row"><strong>' + row.code +
-                '</strong><span class="nari-tag">' + row.status + '</span></div><small>' + row.floor + ' 楼 · ' + row.name + '</small></div>').join(''), true),
-              rows.length > f.limit ? button('more-landmarks', '加载更多') : '');
+            const rows = landmarks.filter(row => row.floor === f.floor && (!f.scope || row.standard));
+            const groups = new Map();
+            for (const row of rows) {
+              const heading = [landmarkFloors[row.floor - 1], row.area].filter(Boolean).join(' / ');
+              if (!groups.has(heading)) groups.set(heading, []);
+              groups.get(heading).push(row);
+            }
+            const sections = Array.from(groups, ([heading, group]) =>
+              '<section class="landmark-group"><h3>' + escapeText(heading) + '</h3><ul class="landmark-grid">' +
+              group.map(row => '<li class="landmark-tile landmark-' + row.status + '"><span class="tile-state">' +
+                landmarkStates[row.status] + '</span><div class="tile-info"><strong>' + escapeText(row.name) +
+                '</strong><small>' + escapeText(row.code) + '</small></div></li>').join('') + '</ul></section>').join('');
+            const floors = landmarkFloors.map((label, i) => {
+              const value = i + 1;
+              return '<button type="button" data-wb="landmark-floor" data-value="' + value + '" aria-pressed="' +
+                (f.floor === value) + '">' + label + '</button>';
+            }).join('');
+            const legend = Object.entries(landmarkStates).map(([key, label]) =>
+              '<span class="landmark-' + key + '">' + label + '</span>').join('');
+            return '<div class="nari-screen nari-work-screen landmark-board"><div class="landmark-floors" role="group" aria-label="楼层">' +
+              floors + '</div><div class="landmark-tools"><select aria-label="地标范围" data-landmark="scope"><option value="">全部地标</option>' +
+              '<option value="STANDARD"' + (f.scope ? ' selected' : '') + '>斯坦德潜伏车地标</option></select><output>共 ' + rows.length +
+              ' 个</output></div><div class="nari-list-scroll" data-list-scroll>' + (sections || '<div class="nari-empty">暂无地标</div>') +
+              '</div><div class="landmark-footer"><div class="landmark-legend" aria-label="状态图例">' + legend + '</div></div></div>';
           }
           function logisticsCancelScreen() {
             var tasks = state.cancelTasks;
@@ -6264,7 +6313,7 @@
             'logistics-create': ['扫载具或起始位置，核对运输信息。', '选择可达目标并创建任务，也可根据回库资格直接回库。'],
             'empty-carrier-call': ['扫描目标位置。', '选择起始位置，核对其空载具后确认呼叫。'],
             'logistics-cancel': ['查询未完成运输单。', '按当前资格选择取消或继续；版本冲突后核对最新状态，再次确认。'],
-            'landmark-query': ['按楼层和地标范围筛选。', '查看空闲、占用、预占或未知状态，加载更多地标。'],
+            'landmark-query': ['选择一至四楼，查看该楼层的全部地标。', '按需筛选地标范围，底部图例对应四种状态。', '点右上角刷新当前楼层。'],
             'traffic-control': ['按区域或状态查询。', '空闲区域可锁定，占用区域可释放，操作需二次确认。'],
             'warehouse-send': ['扫描料车或已绑料车的位置。', '核对推荐目标，确认创建到库房的物流任务。'],
             'material-call': [
@@ -6439,8 +6488,12 @@
                 else { render(); showModal('车位解绑结果', rows.map(([car, loc, status]) => '<div class="wb-card">' + escapeText(car + ' · ' + loc + ' · ' + status) + '</div>').join(''), '', '', '完成'); }
                 break;
               }
-              case 'more-landmarks':
-                landmarkFilter.limit += 20; render(); break;
+              case 'landmark-floor':
+                if (landmarkFilter.floor === Number(value)) break;
+                landmarkFilter.floor = Number(value);
+                renderedScreen = ''; render(); break;
+              case 'refresh-landmarks':
+                renderedScreen = ''; render(); showToast('地标已刷新', true); break;
               case 'app-details': {
                 const app = applications.find(a => a.id === value);
                 const rows = materialGroups(Object.values(app.materialMap).flat(), m => JSON.stringify([m.materialCode, m.order]));
@@ -6716,8 +6769,8 @@
             });
             root.addEventListener('change', (e) => {
               const el = e.target;
-              if (el.hasAttribute('data-landmark')) {
-                landmarkFilter[el.dataset.landmark] = el.value; landmarkFilter.limit = 20; renderedScreen = ''; render();
+              if (el.matches('[data-landmark="scope"]')) {
+                landmarkFilter.scope = el.value; renderedScreen = ''; render();
               }
               if (el.matches('[data-reject-single]')) saveRejectionBoxes(el.dataset.rejectSingle, el.checked ? [el.value] : []);
               if (el.matches('[data-reject-box]')) {
@@ -6745,7 +6798,6 @@
                   records.limit += 20;
                   render();
                 }
-                if (state.screen === 'landmark-query' && root.querySelector('[data-wb="more-landmarks"]')) { landmarkFilter.limit += 20; render(); }
                 if (state.screen === 'pending-tasks' && state.tasks.items.length < state.tasks.total) loadTasks(false);
               },
               true,

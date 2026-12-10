@@ -57,6 +57,7 @@ const cases: [string, string, () => Promise<unknown>][] = [
   ['get', '/locations/containers', () => locations.getLocation('位置/1')],
   ['get', '/locations/status', () => landmarkQueryApi.list('ALL', undefined, 1)],
   ['get', '/locations/status', () => landmarkQueryApi.list('STANDARD', 4, 2)],
+  ['get', '/locations/status', () => landmarkQueryApi.list('STANDARD', 2, 1, '2F05')],
   ['get', '/locations/container-candidates', () => locations.getContainer(object.containerCode)],
   ['post', '/locations/bind-container', () => locations.bind(locationOperation)],
   ['post', '/locations/unbind-container', () => locations.unbind(locationOperation)],
@@ -154,6 +155,19 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe('documented Nari requests', () => {
+  it('reads landmark floor and area dictionaries with the documented paging and floor filters', async () => {
+    await landmarkQueryApi.floors(2, 1);
+    await landmarkQueryApi.areas(47, 2);
+    for (const [index, path, filter] of [
+      [0, '/api/v1/business/nari-floor', { floorNumber: 2 }],
+      [1, '/api/v1/business/nari-area', { floorId: 47 }]
+    ] as const) {
+      const options = network.mock.calls[index][0];
+      expect(options.url).toBe(path); expect(options.method).toBe('GET');
+      expect(options.data).toEqual({ ...filter, enabled: true, page: index + 1, size: 100, sortBy: 'id', sortOrder: 'ASC' });
+      checkFields(options.data, contract.paths[path].get.parameters![0].schema);
+    }
+  });
   it('covers all documented operations used by the current PDA menus', () => {
     const otherGroups = ['/agv/callbacks/', '/integration/', '/integration-management/', '/jdbc-configs/', '/line-side/expected-receipts'];
     const documented = Object.entries(contract.paths).filter(([path]) => path.startsWith(`${prefix}/`) &&

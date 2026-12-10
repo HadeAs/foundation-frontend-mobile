@@ -1,10 +1,19 @@
 # 真实接口接入与联调
 
-最后更新：2026-12-09。
+最后更新：2026-12-10。
+
+## 2026-12-10 地标区域与四楼入库
+
+当前契约为 `2026-12-10.landmark-area.production.1`。文档标记后端已部署，并已用生产同镜像在隔离环境验证区域筛选。PDA 联调待验收。
+
+- 地标看板按当前楼层（`floorNumber=1～4`）和地标范围（`scope=ALL/STANDARD`）读取 `GET /api/v1/business/nari-logistics/locations/status`。新增可选的 `areaCode` 精确匹配区域，省略或留空时查询该层全部区域。条件在分页前生效。每页最多 100 条，整层展示需要自动读取到最后一页。
+- PDA 先用整层查询取得地标和状态，再用 `GET /api/v1/business/nari-floor` 取得楼层 ID，调用 `GET /api/v1/business/nari-area` 按 `floorId` 读取启用区域的编码和名称。每个区域按相同楼层、范围和 `areaCode` 查询状态，以 `locationId` 匹配整层结果。未匹配或匹配多个区域的地标归入楼层分组。区域查询失败仍展示整层地标。PDA 账号对基础资料接口的读取权限待联调。
+- 四楼单箱和批量入库成功后，后端立即解除本次板件与箱的关系。箱车关系由独立操作处理，员工确认后可解绑原料车与库位。仅启用 ASS 同步的地标创建交接待办，其余入库记录的 `syncStatus=NOT_REQUIRED` 表示“无需同步”，补发返回 HTTP 409。入库历史支持按此状态筛选。PDA 现有入库记录页的中文映射与筛选选项待适配。
+- 新增 `/api/v1/business/nari-logistics/ass-handover-config`，GET 查询 ASS 交接配置，PUT 保存配置。配置保存与 PDA 入库提交是独立操作。
 
 ## 2026-12-09 缴库待接收按箱不予上架
 
-当前契约为 `2026-12-09.not-shelving-box-selection.1`。PDA 用 `GET /receiving/not-shelving/options` 按申请读取剩余箱及其资格。新操作从返回值取 `warehouseRecordBoxId`，按申请分组传入 `boxDetailIds`。单笔和跨申请最多共选 1000 箱，超时重试使用原 UUID 和完整原请求。后端标记为隔离测试通过、尚未部署。[两项契约核对](nari-not-shelving-box-contract-gaps.md)
+该次契约为 `2026-12-09.not-shelving-box-selection.1`。PDA 用 `GET /receiving/not-shelving/options` 按申请读取剩余箱及其资格。新操作从返回值取 `warehouseRecordBoxId`，按申请分组传入 `boxDetailIds`。单笔和跨申请最多共选 1000 箱，超时重试使用原 UUID 和完整原请求。12 月 10 日契约已将这些接口标记为生产已部署、待前端验收。[本地接口契约](nari-logistics.openapi.json)
 
 ## 2026-11-25 接口增量
 
@@ -12,7 +21,7 @@
 
 - 运输单管理使用 `GET /logistics/tasks/unfinished` 分页查询，按 `taskId` 更新状态、运输单版本及两项操作资格。确认取消或继续时使用当前行的 `version`。写请求收到 HTTP 409 版本冲突后清除该请求，刷新清单，再次确认时生成新 UUID。超时或断网时取消按原 UUID 查询取消回执，继续以原请求体重放 `POST /logistics/tasks/{taskId}/resume`。
 - 缴库接收和线边入库成功后，确认解绑调用 `POST /receiving/confirm-vehicle-release`。请求使用独立 UUID，`receivingRequestId` 来自原成功写请求，重试继续使用这两个标识。
-- 地标查询调用 `GET /locations/status`，传 `scope=ALL`（全部）或 `scope=STANDARD`（斯坦德潜伏车）。全部楼层省略 `floorNumber`，指定楼层传 1～4，每页 20 条，保留服务端排序。
+- 地标查询调用 `GET /locations/status`，传 `scope=ALL`（全部）或 `scope=STANDARD`（斯坦德潜伏车）。当时的列表按每页 20 条读取，现行看板的楼层和分页规则见上文「2026-12-10 地标区域与四楼入库」。
 - 缴库待接收详情使用独立路径 `GET /api/v1/business/nari-warehouse-record-box`。以清单中的 `applicationId` 原文传入 `warehouseRecordId`，从第 1 页开始，每页 100 条，按 `id ASC` 排序。读完全部页后，按 `materialCode` 和 `orderNo` 合计 `quantity`。
 
 ## 回库资格
@@ -34,7 +43,7 @@
 
 ## 2026-11-20 接口增量
 
-四楼混扫入库契约为 `2026-11-20.floor4-manual-batch.1`。此前的 `2026-11-20.not-shelving.backend.1` 中，四楼预期接收和不予上架各新增四项操作，契约记录的验证范围为隔离后端。日常和生产环境尚未部署这两组增量。原有 45 项 PDA 接口的请求路径与方法均保留。
+四楼混扫入库契约为 `2026-11-20.floor4-manual-batch.1`。此前的 `2026-11-20.not-shelving.backend.1` 中，四楼预期接收和不予上架各新增四项操作，当时的验证范围为隔离后端。12 月 10 日契约已将这两组增量标记为生产已部署、待前端验收。原有 45 项 PDA 接口的请求路径与方法均保留。
 
 | 关联功能 | 新版约定与 PDA 接入范围 |
 | --- | --- |

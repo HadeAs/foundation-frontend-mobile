@@ -195,17 +195,31 @@ describe('离线物流原型工作台', () => {
     expect(element(`[data-cancel-task="${id}"] [data-wb="resume-transport"]`).hasAttribute('disabled')).toBe(true);
   });
 
-  it('地标查询按范围和楼层筛选并分页', () => {
+  it('地标查询默认一楼，每层直接显示全部地标，筛选和刷新保留当前条件', () => {
     open('landmark-query');
-    expect(doc.querySelectorAll('[data-list-scroll] .wb-card')).toHaveLength(20);
-    element('[data-wb="more-landmarks"]').click();
-    expect(doc.querySelectorAll('[data-list-scroll] .wb-card')).toHaveLength(32);
-    for (const [key, value] of [['floor', '4'], ['scope', 'STANDARD']]) {
-      const select = element<HTMLSelectElement>(`[data-landmark="${key}"]`);
-      select.value = value; select.dispatchEvent(new Event('change', { bubbles: true }));
+    const tiles = () => Array.from(doc.querySelectorAll('.landmark-tile'));
+    const headings = () => Array.from(doc.querySelectorAll('.landmark-group h3'), h => h.textContent);
+    expect(Array.from(doc.querySelectorAll('[data-wb="landmark-floor"]'), b => b.textContent)).toEqual(['一楼', '二楼', '三楼', '四楼']);
+    expect(element('[data-wb="landmark-floor"][aria-pressed="true"]').textContent).toBe('一楼');
+    expect(Array.from(doc.querySelectorAll('.landmark-legend span'), s => s.textContent)).toEqual(['空闲', '占用', '预占', '未知']);
+    for (const floor of [1, 2, 3, 4]) {
+      element(`[data-wb="landmark-floor"][data-value="${floor}"]`).click();
+      const codes = tiles().map(tile => tile.querySelector('small')?.textContent);
+      expect(codes).toHaveLength(24); expect(new Set(codes).size).toBe(24);
+      expect(codes.every(code => code?.startsWith(floor + 'F'))).toBe(true);
+      expect(codes[23]).toBe(floor + 'F03-01-010');
+      expect(element('.landmark-tools output').textContent).toBe('共 24 个');
+      expect(doc.querySelector('.landmark-footer button')).toBeNull();
     }
-    const rows = Array.from(doc.querySelectorAll('[data-list-scroll] .wb-card'));
-    expect(rows).toHaveLength(4); expect(rows.every(r => r.textContent?.includes('LM-4F-'))).toBe(true);
+    element('[data-wb="landmark-floor"][data-value="3"]').click();
+    expect(headings()).toEqual(['三楼 / 板件调试区', '三楼 / 库房接收区', '三楼 / 线边暂存区']);
+    const scope = element<HTMLSelectElement>('[data-landmark="scope"]');
+    scope.value = 'STANDARD'; scope.dispatchEvent(new Event('change', { bubbles: true }));
+    element('[data-wb="landmark-floor"][data-value="4"]').click();
+    element('[data-wb="refresh-landmarks"]').click();
+    expect(tiles()).toHaveLength(12); expect(headings()).toEqual(['四楼']);
+    expect(element('.landmark-tools output').textContent).toBe('共 12 个');
+    expect(element<HTMLSelectElement>('[data-landmark="scope"]').value).toBe('STANDARD');
   });
 
   it('混扫去重后只将最终确认的箱写入历史，冲突保留整批', () => {
