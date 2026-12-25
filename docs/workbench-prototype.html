@@ -1748,6 +1748,56 @@
         font-size: 12px;
         padding: 0 7px;
       }
+      /* 发起物流任务 */
+      .quick-source { padding: 4px 10px; }
+      .quick-source div {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        align-items: center;
+        gap: 10px;
+        min-height: 32px;
+        font-size: 13px;
+        color: #507075;
+      }
+      .quick-source div + div { border-top: 1px solid #e4eeee; }
+      .quick-source b { color: #183f45; text-align: right; font-size: 14px; overflow-wrap: anywhere; }
+      .quick-source .vacant { color: #728b90; font-weight: 400; font-size: 13px; }
+      .quick-prompt { padding: 7px 0; font-size: 13px; border-top: 1px solid #e4eeee; color: #82500a; }
+      .quick-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 0 0 7px; font-size: 13px; }
+      .quick-heading strong { color: #076f71; font-weight: 600; }
+      .quick-heading span { color: #527378; font-size: 12px; }
+      .quick-search { display: flex; align-items: center; padding: 0 9px; gap: 6px; color: #57767b; border-bottom: 1px solid #dbe9e8; }
+      #nari-logistics-prototype .quick-search input { font-size: 14px; background: transparent; width: 100%; min-height: 38px; border: 0; }
+      .quick-floor summary {
+        display: flex; align-items: center; gap: 7px; cursor: pointer; list-style: none;
+        color: #325a60; background: #edf6f5; min-height: 36px; padding: 4px 10px;
+        border-bottom: 1px solid #d9e8e7; font-weight: 600; font-size: 13px;
+      }
+      .quick-floor summary::-webkit-details-marker { display: none; }
+      .quick-floor summary::before {
+        content: ""; width: 6px; height: 6px;
+        border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+      }
+      .quick-floor[open] summary::before { transform: translateY(-2px) rotate(45deg); }
+      .quick-floor summary span { margin-left: auto; font-size: 12px; font-weight: 400; }
+      #nari-logistics-prototype .quick-target {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        border: 0; border-bottom: 1px solid #e3efef; width: 100%; min-height: 52px;
+        padding: 7px 11px; text-align: left; background: white; color: #183f45; font-size: 14px;
+      }
+      .quick-target b { font-weight: 600; overflow-wrap: anywhere; }
+      .quick-target small { display: block; font-size: 12px; color: #536f75; margin-top: 2px; }
+      .quick-target span:last-child { color: #07797b; font-size: 13px; font-weight: 600; white-space: nowrap; }
+      #nari-logistics-prototype .quick-target:active { background: #dbf3f0; }
+      #nari-logistics-prototype .quick-target:focus-visible { outline-offset: -3px; }
+      #nari-logistics-prototype .quick-panel { margin-bottom: 0; }
+      .quick-filter-empty { text-align: center; color: #627c80; font-size: 13px; padding: 22px 8px; }
+      .quick-status { padding: 12px; font-size: 13px; color: #47686f; overflow-wrap: anywhere; }
+      .quick-status strong { display: block; margin-bottom: 4px; color: #22464b; font-size: 14px; }
+      .quick-samples { display: grid; gap: 9px; }
+      .quick-samples strong { color: #325a60; font-size: 13px; }
+      .quick-samples .sample-set { margin-top: 4px; }
+      #nari-logistics-prototype .quick-samples button { font-size: 13px; }
     </style>
   </head>
   <body>
@@ -1824,7 +1874,6 @@
             containerUnbind: { cart: null, boxes: [], selected: [], failNextSubmission: false },
             containerPrompt: null,
             position: { location: null, box: null, bound: null, saved: false },
-            logistics: { object: null, origin: null, destinations: [], destination: null },
             emptyCall: { target: null, origins: [], origin: null },
             materialCall: {
               location: null,
@@ -3256,39 +3305,307 @@
             );
           }
 
+          // 发起物流任务与位置绑定共用本次演示的车位关系。
+          let quick = newQuickTask();
+          const quickCars = ['CAR-NR-0098', 'CAR-0101', 'CAR-0102', 'CAR-0103', 'CAR-0104'];
+          const quickSites = ['KW-BOUND-CAR', 'KW-03-02', 'KW-03-03', 'KW-03-04', 'KW-03-05'];
+          const quickTargets = [
+            ['一楼', '接驳区', '一号接驳台', 'JBT-01-01'],
+            ['一楼', '接驳区', '二号接驳台', 'JBT-01-02'],
+            ['一楼', '线边区', '装配线暂存位', 'KW-01-03'],
+            ['二楼', '立库区', '一号入库位', 'KW-02-01'],
+            ['二楼', '立库区', '二号入库位', 'KW-02-02'],
+            ['三楼', '成品库', '库房接收位', 'KW-03-01'],
+            ['四楼', '线边区', '线边暂存位', 'KW-04-01'],
+          ].map(([floor, area, name, code]) => ({ floor, area, name, code }));
+          const quickTasks = new Map();
+          const quickTaken = new Set();
+          let quickScenario = '';
+
+          function newQuickTask() {
+            return { car: '', site: '', options: null, source: null, issue: '', search: '', pending: null, shipment: null };
+          }
+
+          function quickActive() {
+            return state.screen === 'logistics-create';
+          }
+
+          function quickCorrection() {
+            return quick.car && quick.site && !quick.pending ? 'car' : '';
+          }
+
+          function quickFreeCars() {
+            return quickCars.filter(code => !originalContainerLocation({ code, kind: 'carrier' }) && !quickTasks.has(code));
+          }
+
+          function quickFreeSites() {
+            return quickSites.filter(code => !locationContainers.has(code));
+          }
+
+          function quickBoundSite() {
+            return [...locationContainers].find(([site, item]) =>
+              site !== 'KW-TASK-01' && item.kind === 'carrier' && !quickTasks.has(item.code));
+          }
+
+          function quickSample() {
+            if (quick.pending) return '';
+            if (quick.site) return quickFreeCars().find(code => code !== quick.car) || '';
+            return quickBoundSite()?.[0] || quickFreeSites()[0] || '';
+          }
+
+          function quickHint() {
+            if (quick.pending) return '请先核实运输任务';
+            if (!quick.site) return '请扫描起始库位';
+            return quick.car ? '可重扫新的料车' : '请补扫料车';
+          }
+
+          function quickMatches(items, keyword) {
+            const key = keyword.trim().toLowerCase();
+            return items.filter(t => [t.floor, t.area, t.name, t.code].some(v => v.toLowerCase().includes(key)));
+          }
+
+          function quickRows() {
+            const hits = quickMatches(quick.options.destinations, quick.search);
+            if (!hits.length) return '<div class="quick-filter-empty">未找到匹配的目标地标</div>';
+            return [...new Set(hits.map(t => t.floor))].map((floor, index) => {
+              const rows = hits.filter(t => t.floor === floor);
+              return '<details class="quick-floor"' + (index === 0 || quick.search.trim() ? ' open' : '') + '>' +
+                '<summary>' + escapeText(floor) + '<span>' + rows.length + ' 个</span></summary>' +
+                rows.map(t => '<button type="button" class="quick-target" data-wb="quick-create" data-value="' +
+                  escapeText(t.code) + '"' + (state.busy ? ' disabled' : '') + '><span><b>' + escapeText(t.name) +
+                  '</b><small>' + escapeText(t.area + ' · ' + t.code) + '</small></span><span>发起运输 ›</span></button>').join('') +
+                '</details>';
+            }).join('');
+          }
+
           function logisticsCreateScreen() {
-            var task = state.logistics;
-            return (
-              '<div class="nari-screen nari-work-screen">' +
-              sequenceInput('扫描或输入载具/起始位置', false) +
-              (task.object
-                ? detailBlock('运输信息', '已识别', [
-                    ['载具/容器', task.object.code],
-                    ['起始位置', task.origin.code + ' · ' + task.origin.name],
-                  ])
-                : emptyBlock('请扫描载具或起始位置', '系统将返回载具、起始位置和可选目标位置')) +
-              (task.object
-                ? '<div class="nari-section"><div class="nari-section-heading"><span>目标位置</span><span>' +
-                  task.destinations.length +
-                  ' 个可选</span></div><div class="nari-section-body">' +
-                  (task.destinations.length
-                    ? '<button type="button" class="nari-choice-field" data-action="choose-destination"><span>' +
-                      (task.destination ? escapeText(locationPath(task.destination)) : '请选择终点位置') +
-                      '</span><span>选择 ›</span></button>'
-                    : '<div class="nari-empty">暂无可达终点</div>') +
-                  '</div></div>'
-                : '') +
-              (task.returnLineSideEligibility?.reason
-                ? '<div class="wb-error">回库：' + escapeText(task.returnLineSideEligibility.reason) + '</div>'
-                : '') +
-              '<div class="nari-work-footer nari-work-footer--three"><button type="button" class="nari-ghost-action" data-action="clear-page">清空页面</button>' +
-              '<button type="button" class="nari-secondary-action" data-action="logistics-return"' +
-              (!task.returnLineSideEligibility?.allowed || state.busy ? ' disabled' : '') +
-              '>回库</button>' +
-              '<button type="button" class="nari-primary-action" data-action="logistics-submit"' +
-              (!task.object || !task.destination || state.busy ? ' disabled' : '') +
-              '>确认创建</button></div></div>'
-            );
+            const q = quick;
+            const paired = !!(q.car && q.site);
+            const correction = quickCorrection();
+            const prompt = q.shipment && q.car && q.shipment.car !== q.car
+              ? '当前料车与发货料车 ' + escapeText(q.shipment.car) + ' 不同，本次运输不关联原发货单'
+              : q.site && !q.car ? '请补扫此库位的料车，发起运输时绑定' : '';
+            const field = (label, key, empty) => '<div><span>' + label + (key === correction ? ' <span class="nari-tag">可重扫</span>' : '') + '</span>' +
+              (q[key] ? '<b>' + escapeText(q[key]) + '</b>' : '<b class="vacant">' + empty + '</b>') + '</div>';
+            const source = '<section class="nari-section quick-source">' + field('起始库位', 'site', '待扫描') + field('料车', 'car', q.site ? '待补扫' : '待识别') +
+              (q.shipment && !q.car ? '<div><span>发货料车</span><b>' + escapeText(q.shipment.car) + '</b></div>' : '') +
+              (prompt ? '<div class="quick-prompt" role="status">' + prompt + '</div>' : '') + '</section>';
+            const count = q.options?.destinations.length || 0;
+            let content;
+            if (q.pending || q.issue) {
+              const title = q.pending ? '任务创建结果待核实' : '运输任务未创建';
+              content = '<div class="nari-section quick-status" role="status"><strong>' + title + '</strong>' +
+                escapeText(q.pending ? '提交超时，请重试原请求。目标地标 ' + q.pending.destinationLocationCode : q.issue) + '</div>';
+            } else if (count) {
+              content = '<section class="nari-section nari-scroll-panel quick-panel">' +
+                '<label class="quick-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>' +
+                '<input type="search" aria-label="搜索目标地标" placeholder="搜索区域、地标名称或编码" data-quick-search value="' +
+                escapeText(q.search) + '"' + (state.busy ? ' disabled' : '') + '></label>' +
+                '<div class="nari-list-scroll" data-quick-list data-list-scroll>' + quickRows() + '</div></section>';
+            } else {
+              content = emptyBlock(q.site ? '等待补扫料车' : '请先扫描起始库位',
+                q.site ? '补扫后显示该库位的可选目标' : '已绑定的料车会自动带出，未绑定时可补扫料车');
+            }
+            const help = '<div class="quick-heading"><strong>选择目标地标后立即发起运输</strong>' +
+              (count && !q.pending ? '<span data-quick-count>共 ' + quickMatches(q.options.destinations, q.search).length + ' 个</span>' : '') + '</div>';
+            const actions = q.pending ? button('quick-retry', '重试原请求', 'nari-primary-action', state.busy)
+              : button('quick-clear', '清空页面', 'nari-ghost-action', state.busy) +
+                (paired ? button('quick-refresh', '刷新目标', 'nari-secondary-action', state.busy) : '');
+            return page(sequenceInput(quickHint(), paired && !correction) + source + help + content, actions);
+          }
+
+          function quickGuide() {
+            const correction = quickCorrection();
+            const locked = state.busy || !!quick.pending;
+            const samples = (pairs) => pairs.map(([label, code]) =>
+              button('sample', label + ' · ' + code, 'tool', locked, code)).join('');
+            const bound = quickBoundSite();
+            const cars = quickFreeCars().filter(code => code !== quick.car).slice(0, 2).map(code => ['料车', code]);
+            const sites = quickFreeSites().slice(0, 2).map(code => ['库位', code]);
+            const result = [['taken', '目标被占用'], ['reject', '创建失败'], ['timeout', '创建超时']];
+            const options = quick.site ? result : [['none', '无可达目标'], ...result];
+            const step = quick.pending ? '结果未知，点击“重试原请求”核对同一笔任务。'
+              : correction ? '料车有误时可重扫并确认更换。起始库位和可选目标保持不变。'
+              : quick.site ? '补扫未绑定料车，发起运输时绑定。'
+              : '先扫起始库位，查看已绑定料车或补扫料车。更换库位请先清空页面。';
+            return '<div class="quick-samples"><p>' + step + '</p>' +
+              (!quick.site && bound ? '<div><strong>已绑定料车的库位</strong><div class="sample-set">' +
+                samples([['库位', bound[0]]]) + '</div></div>' : '') +
+              (!quick.pending ? '<div><strong>' + (correction ? '重扫料车' : quick.site ? '补扫料车' : '空闲库位') +
+                '</strong><div class="sample-set">' + samples(quick.site ? cars : sites) + '</div></div>' +
+                '<div><strong>拦截示例</strong><div class="sample-set">' + samples(quick.site
+                  ? [['误扫库位', 'KW-03-05'], ['未结任务', 'CAR-TASK-01']]
+                  : [['先扫料车', 'CAR-NR-0098'], ['料箱占位', 'KW-BOUND-BOX'], ['状态未知', 'KW-UNKNOWN']]) + '</div></div>' : '') +
+              (!quick.pending ? '<div><strong>模拟下一次操作</strong><div class="sample-set">' +
+                options.map(([key, name]) => '<button class="tool" data-wb="quick-case" data-value="' + key +
+                  '" aria-pressed="' + (quickScenario === key) + '"' + (locked ? ' disabled' : '') + '>' + name + '</button>').join('') +
+                '</div></div>' : '') + '</div>';
+          }
+
+          // 示例台账只识别已登记的车、地标或本次演示里真实建立的关系。
+          function quickLookup(code) {
+            const site = originalContainerLocation({ kind: 'carrier', code })?.code;
+            const occupant = locationContainers.get(code);
+            if (occupant?.kind === 'box') throw new Error('起点已绑定料箱 ' + occupant.code + '，不能绑定料车');
+            if (['BOX-NR-240821', 'CON-NR-0098'].includes(code))
+              throw new Error(quick.site ? '请扫描料车' : '请先扫描起始库位');
+            if (code === 'KW-UNKNOWN') throw new Error('起点占用状态未知，请先核实');
+            if (code === 'KW-TASK-01' || code === 'CAR-TASK-01') {
+              if (blockingTask !== 'DONE') throw new Error('料车有未结束的运输任务，请先处理');
+            }
+            const car = occupant?.code || (site || quickCars.includes(code) || quick.shipment?.car === code || quick.car === code ? code : '');
+            if (car && quickTasks.has(car)) throw new Error('料车已有未结束任务 ' + quickTasks.get(car));
+            if (car) return { car, site: site || (occupant ? code : '') };
+            if (quickSites.includes(code) || quick.site === code) return { car: '', site: code };
+            throw new Error(quick.site ? '未识别到料车，请核对编码' : '未识别到起始库位，请核对编码');
+          }
+
+          function quickOptions(code) {
+            mockRequest('logistics-options', { scanCode: code });
+            const pair = quickLookup(code);
+            if (pair.site !== code || pair.car === code) throw new Error('请先扫描起始库位，不能先扫料车或料箱');
+            const none = quickScenario === 'none';
+            if (none) quickScenario = '';
+            const destinations = none ? [] : quickTargets.filter(t =>
+              t.code !== pair.site && !quickTaken.has(t.code) && !locationContainers.has(t.code));
+            return {
+              ...pair, version: locationContainers.get(pair.site)?.version || 1, vendor: 'STANDARD', destinations,
+              eligibility: { allowed: destinations.length > 0, reason: destinations.length ? '' : '当前起点没有可达的空闲目标地标' },
+            };
+          }
+
+          function applyQuickOptions() {
+            const source = quick.source;
+            const destinations = source.destinations;
+            quick.search = '';
+            quick.issue = source.eligibility.reason || (destinations.length ? '' : '当前起点没有可达的空闲目标地标');
+            quick.options = quick.issue ? null : {
+              ...source, destinations, car: quick.car, site: quick.site, version: quick.car === source.car ? source.version : 2,
+            };
+            renderedScreen = '';
+          }
+
+          function quickFreeVehicle(code) {
+            mockRequest('container-candidate', { scanCode: code });
+            const { car, site } = quickLookup(code);
+            if (!car || car !== code) throw new Error('请扫描料车，已保留起始库位');
+            if (site) throw new Error('料车已绑定 ' + site + '，不能覆盖原绑定');
+            return { containerType: 'VEHICLE', containerCode: car, version: 2 };
+          }
+
+          function previewQuickReplacement(code) {
+            runQuery('正在核对料车…', () => quickFreeVehicle(code), () => {}, () => {
+              const rows = [['起始库位', quick.site], ['原料车', quick.car], ['新料车', code]];
+              const body = '<div class="nari-info-grid">' + rows.map(([name, value]) =>
+                '<span class="nari-info-label">' + name + '</span><span class="nari-info-value">' + escapeText(value) + '</span>'
+              ).join('') + '</div><p>确认后仅更新本页信息，发起运输时由系统换绑。</p>';
+              showModal('是否更换料车？', body, '确认更换', 'quick-rebind', '取消');
+              stage.querySelector('[data-modal-primary="quick-rebind"]').dataset.value = code;
+            });
+          }
+
+          function confirmQuickReplacement(code) {
+            if (!quickCorrection() || !code) return;
+            quick.car = code;
+            applyQuickOptions();
+            render();
+          }
+
+          function quickScan(code) {
+            if (quick.pending || state.busy) return;
+            if (code === quick.site || code === quick.car) return showToast('与当前扫码信息相同，无需重复扫描');
+            if (quickCorrection()) return previewQuickReplacement(code);
+            runQuery(quick.site ? '正在核对料车…' : '正在查询起始库位…', () => {
+              if (!quick.site) {
+                const source = quickOptions(code);
+                if (!source.car && queryLocationInfo(code).occupied) throw new Error('起始库位已占用，请核实后重扫');
+                quick.source = source;
+                quick.car = source.car;
+                quick.site = source.site;
+              } else {
+                quick.car = quickFreeVehicle(code).containerCode;
+              }
+              if (quick.car) applyQuickOptions();
+            }, () => {});
+          }
+
+          function refreshQuickTargets(message = '') {
+            if (!quick.car || !quick.site || quick.pending || state.busy) return;
+            quick.options = null;
+            quick.search = '';
+            renderedScreen = '';
+            runQuery('正在刷新目标地标…', () => quickOptions(quick.site), source => {
+              quick.source = source;
+              applyQuickOptions();
+            }, () => {
+              if (message) showToast(message);
+              else if (!quick.issue) showToast('目标地标已刷新', true);
+            }, reason => {
+              quick.issue = reason;
+              render();
+              showToast(reason);
+            });
+          }
+
+          function quickPayload(options, target, requestId, shipment) {
+            return {
+              requestId, object: { containerType: 'VEHICLE', containerCode: options.car },
+              version: options.version, vendor: options.vendor, taskType: 'GENERAL',
+              originLocationCode: options.site, destinationMode: 'SPECIFIED', destinationLocationCode: target.code,
+              ...(shipment?.car === options.car ? { shippingNo: shipment.number } : {}),
+            };
+          }
+
+          function createQuickTask(code, retry = false) {
+            if (state.busy || !quickActive() || !!quick.pending !== retry) return;
+            const options = quick.options;
+            const target = options?.eligibility.allowed && quickMatches(options.destinations, quick.search).find(t => t.code === code);
+            if (!retry && !target) return;
+            const input = retry ? quick.pending : quickPayload(options, target, crypto.randomUUID(), quick.shipment);
+            const scenario = quickScenario;
+            quickScenario = '';
+            runQuery('正在发起运输…', () => {
+              mockRequest('logistics-create', input);
+              if (scenario === 'timeout') throw new Error('任务提交超时，结果待核实');
+              if (scenario === 'taken') {
+                quickTaken.add(input.destinationLocationCode);
+                throw new Error('目标地标 ' + input.destinationLocationCode + ' 已被占用，请重新选择');
+              }
+              if (scenario === 'reject') throw new Error('调度通道暂不可用，请稍后重试');
+              // Simulate the backend changing the relation only when creation succeeds.
+              const oldSite = originalContainerLocation({ code: input.object.containerCode, kind: 'carrier' })?.code;
+              const occupant = locationContainers.get(input.originLocationCode);
+              if ((occupant && occupant.code !== quick.source.car) || (oldSite && oldSite !== quick.source.site))
+                throw new Error('车位关系已变化，请重新扫描');
+              if (oldSite) locationContainers.delete(oldSite);
+              locationContainers.set(input.originLocationCode, {
+                code: input.object.containerCode, kind: 'carrier', type: '周转载具', version: input.version + 1,
+              });
+              const no = 'WLT20261225-' + String(quickTasks.size + 1).padStart(6, '0');
+              quickTasks.set(input.object.containerCode, no);
+              quickTaken.add(input.destinationLocationCode);
+            }, () => {
+              quick = newQuickTask();
+              renderedScreen = '';
+            }, () => showToast('运输任务已创建', true), reason => {
+              quick.pending = scenario === 'timeout' ? input : null;
+              if (scenario === 'taken') {
+                refreshQuickTargets(reason);
+                return;
+              }
+              quick.issue = reason;
+              quick.options = null;
+              render();
+              showToast(reason);
+            });
+          }
+
+          function clearQuickTask() {
+            const reminder = quick.pending ? '运输结果待核实，返回发起物流任务页可重试原请求' : '';
+            if (!quick.pending) quick = newQuickTask();
+            quickScenario = '';
+            renderedScreen = '';
+            return reminder;
           }
 
           function emptyCarrierCallScreen() {
@@ -3602,6 +3919,14 @@
                 if (locationScan && code.indexOf('NONE') >= 0)
                   return { code: code, object: null, reason: '当前位置无可发货容器', destinations: [], destination: null };
                 var objectCode = locationScan ? (kind === 'box' ? 'BOX-NR-240821' : 'CAR-NR-0098') : code;
+                // 发货与发起运输共用演示车位，跳转后仍须先扫起始库位。
+                const shippedOccupant = screen === 'finished-shipping' && locationScan && locationContainers.get(code);
+                if (shippedOccupant) {
+                  kind = shippedOccupant.kind;
+                  objectCode = shippedOccupant.code;
+                }
+                const shippingOrigin = screen === 'finished-shipping' && kind === 'carrier'
+                  ? originalContainerLocation({ code: objectCode, kind }) : null;
                 var materials =
                   code.indexOf('EMPTY') >= 0
                     ? []
@@ -3651,7 +3976,7 @@
                     kind: kind,
                     materials: materials,
                     boxes: boxes,
-                    origin: { code: locationScan ? code : 'KW-03-02', name: '三号缓存位' },
+                    origin: shippingOrigin || { code: locationScan ? code : 'KW-03-02', name: '三号缓存位' },
                   },
                   destinations: destinations,
                   destination: destinations[0] || null,
@@ -3776,7 +4101,7 @@
             root.querySelectorAll('[data-view]').forEach(function (button) {
               button.setAttribute('aria-pressed', String(button.getAttribute('data-view') === state.view));
             });
-            picker.disabled = state.view !== 'prototype' || !!state.containerPrompt;
+            picker.disabled = state.view !== 'prototype' || !!state.containerPrompt || (quickActive() && state.busy);
             picker.value = state.screen;
             var businessDemo = root.querySelector('[data-business-demo]');
             businessDemo.hidden = !isNewBusiness(state.screen) && !isContainerRelationScreen();
@@ -3801,7 +4126,7 @@
             if (state.screen === 'finished-shipping')
               examples = examples.concat([
                 ['CAR-MIX', '混装料箱发货'],
-                ['KW-03-02', '位置绑定料车'],
+                ['KW-BOUND-CAR', '位置绑定料车'],
                 ['KW-BOX', '位置绑定料箱'],
                 ['KW-NONE', '位置没有容器'],
               ]);
@@ -3867,6 +4192,7 @@
             longButton.disabled = state.busy;
             var demoButton = root.querySelector('[data-demo-next]');
             demoButton.disabled = state.busy || !sample || !!state.boxPrompt || !!state.containerPrompt;
+            demoButton.hidden = quickActive() && !sample;
             demoButton.textContent = sample ? '演示扫码：' + sample : '录入完成';
             rendering = true;
             try {
@@ -3880,6 +4206,9 @@
 
             var newList = root.querySelector('[data-list-scroll]');
             if (newList) newList.scrollTop = listTop;
+            if (quickActive() && state.busy) {
+              stage.querySelectorAll('button').forEach(b => { b.disabled = true; });
+            }
             if (state.screen === 'line-side-inbound-records' || state.screen === 'logistics-cancel') {
               const input = stage.querySelector('[data-sequence-input]');
               if (input) {
@@ -3910,6 +4239,7 @@
           }
 
           function go(name) {
+            const reminder = quickActive() && name !== state.screen ? clearQuickTask() : '';
             receiptQuery = '';
             if ((state.screen === 'material-call' || isContainerRelationScreen()) && name !== state.screen) clearPage();
             requestRevision += 1;
@@ -3924,9 +4254,11 @@
             render();
             if (name === 'pending-tasks') loadTasks(true);
             writeRoute(name);
+            if (reminder) showToast(reminder);
           }
 
           function back() {
+            const reminder = quickActive() ? clearQuickTask() : '';
             receiptQuery = '';
             if (state.screen === 'material-call' || isContainerRelationScreen()) clearPage();
             requestRevision += 1;
@@ -3937,6 +4269,7 @@
             render();
             if (state.screen === 'pending-tasks') loadTasks(true);
             writeRoute(state.screen);
+            if (reminder) showToast(reminder);
           }
 
           function showToast(message, success) {
@@ -3954,6 +4287,9 @@
               toast.style.pointerEvents = 'auto';
             }
             device.appendChild(toast);
+            // 短提示不遮挡连续扫码，超长提示保留滚动。
+            if (state.screen === 'logistics-create' && toast.scrollHeight <= toast.clientHeight)
+              toast.style.pointerEvents = 'none';
             clearTimeout(toastTimer);
             toastTimer = setTimeout(
               function () {
@@ -4036,22 +4372,13 @@
           }
 
           function cascadeItems(mode) {
-            return mode === 'warehouse'
-              ? state.warehouse.destinations
-              : mode === 'destination'
-                ? state.logistics.destinations
-                : state.emptyCall.origins;
+            return mode === 'warehouse' ? state.warehouse.destinations : state.emptyCall.origins;
           }
 
           function showLocationCascade(mode) {
             var items = cascadeItems(mode);
             if (!items.length) return;
-            var current =
-              mode === 'warehouse'
-                ? state.warehouse.destination
-                : mode === 'destination'
-                  ? state.logistics.destination
-                  : state.emptyCall.origin;
+            var current = mode === 'warehouse' ? state.warehouse.destination : state.emptyCall.origin;
             var selected = current || (mode === 'origin' ? items[0] : { floor: '', area: '', code: '' });
             state.cascadeSelection = { mode: mode, floor: selected.floor, area: selected.area, code: selected.code };
             var floors = Array.from(
@@ -4375,7 +4702,7 @@
             }
             if (state.screen === 'material-call') return state.materialCall.location ? '' : 'KW-MATERIAL-CALL';
             if (isNewBusiness(state.screen)) return 'CAR-NR-0098';
-            if (state.screen === 'logistics-create') return state.logistics.object ? '' : 'CAR-NR-0098';
+            if (quickActive()) return quickSample();
             if (state.screen === 'empty-carrier-call') return state.emptyCall.target ? '' : 'KW-05-01';
             if (state.screen === 'order-pack')
               return state.order.saved ? '' : state.order.box ? '24090100000000000000000000000000000034' : 'BOX-NR-240816';
@@ -4471,71 +4798,7 @@
               );
               return;
             }
-            if (state.screen === 'logistics-create') {
-              if (state.logistics.object) {
-                state.pendingReplacement = code;
-                showModal(
-                  '替换当前对象',
-                  '<div class="nari-state-detail">将清空当前起始位置、目标位置和候选终点，是否继续识别 ' +
-                    escapeText(code) +
-                    '？</div>',
-                  '确认替换',
-                  'replace-current',
-                );
-                return;
-              }
-              runQuery(
-                '正在识别载具/容器并查询可达终点…',
-                function () {
-                  var isContainer = /^CON-/.test(code);
-                  var isLocation = /^(KW|JBT)-/.test(code);
-                  if (!isContainer && !/^CAR-/.test(code) && !isLocation) throw new Error('当前需要扫描载具或起始位置编码');
-                  var scannedOrigin = isLocation ? mockInfo('location', code) : null;
-                  return mockRequest(
-                    'logistics-options',
-                    { scanCode: code },
-                    {
-                      returnLineSideEligibility:
-                        isContainer || code.includes('NO-RETURN')
-                          ? { allowed: false, reason: '线边库无空闲兼容库位' }
-                          : { allowed: true, reason: null },
-                      vendor: isContainer ? 'HIKVISION' : 'STANDARD',
-                      taskType: 'GENERAL',
-                      object: {
-                        code: isLocation ? 'CAR-NR-0098' : code,
-                        containerType: isContainer ? 'BOX' : 'VEHICLE',
-                        version: 1,
-                      },
-                      origin: scannedOrigin || {
-                        code: isContainer ? 'JBT-01-02' : 'KW-01-01',
-                        name: isContainer ? '一号接驳台' : '一号缓存位',
-                      },
-                      singleRecommended: code === 'CAR-REC-01',
-                      destinations:
-                        code.indexOf('NO-END') >= 0
-                          ? []
-                          : [
-                              { floor: '一层', area: '接驳区', code: 'JBT-02-01', name: '二号接驳台' },
-                              { floor: '一层', area: '缓存区', code: 'KW-03-02', name: '三号缓存位' },
-                              { floor: '二层', area: '立库区', code: 'KW-05-01', name: '五号库位' },
-                              { floor: '二层', area: '立库区', code: 'KW-05-02', name: '五号库位二号位' },
-                            ],
-                    },
-                  );
-                },
-                function (result) {
-                  state.logistics = {
-                    returnLineSideEligibility: result.returnLineSideEligibility,
-                    object: result.object,
-                    origin: result.origin,
-                    destinations: result.destinations,
-                    destination: result.singleRecommended ? result.destinations[0] : null,
-                    vendor: result.vendor,
-                    taskType: result.taskType,
-                  };
-                },
-              );
-            } else if (state.screen === 'empty-carrier-call') {
+            if (state.screen === 'empty-carrier-call') {
               if (state.emptyCall.target) {
                 state.pendingReplacement = code;
                 showModal(
@@ -4845,8 +5108,6 @@
               };
               state.shippedObject = null;
             }
-            if (state.screen === 'logistics-create')
-              state.logistics = { object: null, origin: null, destinations: [], destination: null };
             if (state.screen === 'empty-carrier-call') state.emptyCall = { target: null, origins: [], origin: null };
             if (state.screen === 'material-call')
               state.materialCall = {
@@ -4866,6 +5127,14 @@
           }
 
           root.addEventListener('input', function (event) {
+            if (event.target.matches('[data-quick-search]')) {
+              quick.search = event.target.value;
+              const list = root.querySelector('[data-quick-list]');
+              list.innerHTML = quickRows();
+              list.scrollTop = 0;
+              root.querySelector('[data-quick-count]').textContent = '共 ' + quickMatches(quick.options.destinations, quick.search).length + ' 个';
+              return;
+            }
             if (event.target.matches('[data-material-call-order]')) {
               var call = state.materialCall;
               call.order = event.target.value;
@@ -4932,6 +5201,10 @@
               event.preventDefault();
               applyTrafficFilters();
               render();
+              return;
+            }
+            if (event.key === 'Enter' && event.target.matches('[data-quick-search], [data-wb="quick-create"]')) {
+              event.preventDefault();
               return;
             }
             if (event.key !== 'Enter' || event.isComposing || !event.target.matches('[data-sequence-input]')) return;
@@ -5192,8 +5465,12 @@
                 var shippedCode = state.shippedObject.code;
                 state.shippedObject = null;
                 go('logistics-create');
-                state.logistics = { object: null, origin: null, destinations: [], destination: null };
-                processScan(shippedCode);
+                if (quick.pending) {
+                  showToast('上一笔运输任务结果待核实，请先重试原请求');
+                  return;
+                }
+                quick.shipment = { car: shippedCode, number: state.lastBusinessNumber };
+                render();
                 return;
               }
               if (modalAction === 'unbind-original' && state.position.box?.originalLocation) {
@@ -5251,7 +5528,6 @@
                     return item.code === selection.code;
                   }) || null;
                 if (selection.mode === 'warehouse') state.warehouse.destination = selectedLocation;
-                else if (selection.mode === 'destination') state.logistics.destination = selectedLocation;
                 else state.emptyCall.origin = selectedLocation;
                 state.cascadeSelection = null;
                 render();
@@ -5382,8 +5658,6 @@
               render();
             } else if (action === 'query-tasks' || action === 'retry-tasks') {
               loadTasks(action === 'query-tasks' || !state.tasks.page);
-            } else if (action === 'choose-destination') {
-              showLocationCascade('destination');
             } else if (action === 'choose-origin') {
               showLocationCascade('origin');
             } else if (action === 'material-call-query') {
@@ -5392,50 +5666,6 @@
               submitMaterialCall();
             } else if (action === 'material-call-result') {
               checkMaterialCall();
-            } else if (action === 'logistics-return' && state.logistics.returnLineSideEligibility?.allowed) {
-              if (state.busy || root.querySelector('[role="dialog"]')) return;
-              var returning = state.logistics;
-              var returnTaskNo = 'RT-MOCK-' + Date.now();
-              completeOperation(
-                '正在创建回库任务…',
-                function () {
-                  if (returning.object.code.indexOf('RETURN-FAIL') >= 0) throw new Error('回库失败：回库位置暂不可用');
-                  return mockRequest(
-                    'logistics-create',
-                    {
-                      requestId: crypto.randomUUID(),
-                      object: { containerType: 'VEHICLE', containerCode: returning.object.code },
-                      version: returning.object.version,
-                      originLocationCode: returning.origin.code,
-                      vendor: returning.vendor,
-                      taskType: returning.taskType,
-                      destinationMode: 'RETURN_LINE_SIDE',
-                    },
-                    {
-                      taskNo: returnTaskNo,
-                      destination: { locationCode: 'KW-RETURN-STANDARD', locationName: '斯坦德回库位' },
-                    },
-                  );
-                },
-                '回库任务创建成功，任务编号：' + returnTaskNo + '（已创建）',
-              );
-            } else if (action === 'logistics-submit' && state.logistics.destination) {
-              var logistics = state.logistics;
-              completeOperation(
-                '正在创建物流任务…',
-                function () {
-                  return mockRequest(
-                    'logistics-create',
-                    {
-                      objectCode: logistics.object.code,
-                      originCode: logistics.origin.code,
-                      destinationCode: logistics.destination.code,
-                    },
-                    { taskId: 'AGV-20260904-0021' },
-                  );
-                },
-                '物流任务 AGV-20260904-0021 创建成功',
-              );
             } else if (action === 'empty-call-submit' && state.emptyCall.origin) {
               var emptyCall = state.emptyCall;
               completeOperation(
@@ -6310,7 +6540,12 @@
               '扫描箱码，或展开入库方式、同步状态和时间筛选。',
               '点开记录查看入库时的板件、物料批次及数量。',
             ],
-            'logistics-create': ['扫载具或起始位置，核对运输信息。', '选择可达目标并创建任务，也可根据回库资格直接回库。'],
+            'logistics-create': [
+              '必须先扫描起始库位，已有绑定时带出料车，空闲库位可补扫料车。',
+              '可重扫料车，确认后沿用首扫库位的目标。点选目标发起运输时由后端绑定或换绑。',
+              '点目标行即发起运输，成功后直接清空页面，可继续扫下一车。',
+              '切换场景前请清空页面。用右上角“重置演示”恢复初始绑定和任务。',
+            ],
             'empty-carrier-call': ['扫描目标位置。', '选择起始位置，核对其空载具后确认呼叫。'],
             'logistics-cancel': ['查询未完成运输单。', '按当前资格选择取消或继续；版本冲突后核对最新状态，再次确认。'],
             'landmark-query': ['选择一至四楼，查看该楼层的全部地标。', '按需筛选地标范围，底部图例对应四种状态。', '点右上角刷新当前楼层。'],
@@ -6349,11 +6584,6 @@
               ['单箱申请', 'BOX-SINGLE-02'],
               ['物流任务', 'CAR-TRANSPORT'],
             ],
-            'logistics-create': [
-              ['可回库', 'CAR-NR-0098'],
-              ['唯一推荐终点', 'CAR-REC-01'],
-              ['回库不可用', 'KW-NO-RETURN'],
-            ],
             'material-call': [['空闲库位', 'KW-MATERIAL-CALL']],
             'logistics-cancel': [
               ['按 AGV 查询', 'STD-AGV-08'],
@@ -6368,6 +6598,11 @@
             )
               .map((t) => '<li>' + t + '</li>')
               .join('');
+            if (quickActive() && state.view === 'prototype') {
+              root.querySelector('[data-samples]').innerHTML = quickGuide();
+              root.querySelector('#example-panel').hidden = false;
+              return;
+            }
             const list = samples[name] || [];
             const links =
               name === 'home'
@@ -6441,6 +6676,10 @@
             );
           }
           function scanWorkbench(code) {
+            if (quickActive()) {
+              quickScan(code);
+              return true;
+            }
             switch (state.screen) {
               case 'line-side-inbound':
                 scanLine(code);
@@ -6478,9 +6717,32 @@
               root.querySelectorAll('[data-width]').forEach((b) => b.setAttribute('aria-pressed', String(b === target)));
               return true;
             }
+            if (quickActive() && (state.busy || (stage.querySelector('[role="dialog"]') && !target.closest('[role="dialog"]')))) return true;
             const act = target.dataset.wb || target.dataset.modalPrimary;
             const value = target.dataset.value || '';
             switch (act) {
+              case 'quick-rebind':
+                confirmQuickReplacement(value);
+                break;
+              case 'quick-case':
+                quickScenario = quickScenario === value ? '' : value;
+                updateGuide();
+                break;
+              case 'quick-clear': {
+                const reminder = clearQuickTask();
+                render();
+                if (reminder) showToast(reminder);
+                break;
+              }
+              case 'quick-refresh':
+                refreshQuickTargets();
+                break;
+              case 'quick-create':
+                createQuickTask(value);
+                break;
+              case 'quick-retry':
+                createQuickTask('', true);
+                break;
               case 'confirm-release': {
                 const rows = releaseVehicles;
                 releaseVehicles = [];
@@ -6816,7 +7078,9 @@
                 .join('');
             function syncRoute() {
               const key = location.hash.slice(1);
-              const dest = Object.prototype.hasOwnProperty.call(labels, key) ? key : 'home';
+              // 兼容之前分享的快速模式预览链接。
+              const name = key === 'logistics-create/quick' ? 'logistics-create' : key;
+              const dest = Object.prototype.hasOwnProperty.call(labels, name) ? name : 'home';
               if (state.screen !== dest) go(dest);
             }
             window.addEventListener('hashchange', syncRoute);

@@ -13,6 +13,8 @@ export interface LogisticsOptions {
   eligibility: Eligibility;
   returnLineSideEligibility: { allowed: true; reason: null } | { allowed: false; reason: string };
 }
+// An empty origin can supply destinations before the operator scans its vehicle.
+export type SiteLogisticsOptions = Omit<LogisticsOptions, 'object'> & { object?: LocationContainer | null };
 export interface CreateLogisticsRequest {
   requestId: string;
   object: ContainerRef;
@@ -20,13 +22,9 @@ export interface CreateLogisticsRequest {
   vendor: LogisticsOptions['vendor'];
   taskType: LogisticsOptions['taskType'];
   originLocationCode: string;
-  destinationMode?: 'SPECIFIED';
+  destinationMode: 'SPECIFIED';
   destinationLocationCode: string;
   shippingNo?: string;
-}
-export interface ReturnLogisticsRequest extends Omit<CreateLogisticsRequest, 'destinationMode' | 'destinationLocationCode'> {
-  destinationMode: 'RETURN_LINE_SIDE';
-  destinationLocationCode?: never;
 }
 export interface LogisticsTask {
   taskId: string; taskNo: string; version: number;
@@ -38,9 +36,8 @@ export interface LogisticsTask {
 }
 export interface TaskCreationResponse { requestId: string; task: LogisticsTask }
 export const logisticsApi = {
-  getOptions: (scanCode: string) => request<LogisticsOptions>('/logistics/options', 'GET', { scanCode }),
-  create: (data: CreateLogisticsRequest) => request<TaskCreationResponse>('/logistics/tasks', 'POST', { ...data }),
-  returnToWarehouse: (data: ReturnLogisticsRequest) => request<TaskCreationResponse>('/logistics/tasks', 'POST', { ...data })
+  getOptions: (siteCode: string) => request<SiteLogisticsOptions>('/logistics/options', 'GET', { scanCode: siteCode }),
+  create: (data: CreateLogisticsRequest) => request<TaskCreationResponse>('/logistics/tasks', 'POST', { ...data })
 };
 export function locationPath(location: LocationCandidate): string {
   return `${location.floorName} / ${location.areaName} / ${location.locationName}`;

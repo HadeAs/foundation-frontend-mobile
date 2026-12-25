@@ -6,7 +6,7 @@ import type { ApplicationObject, BoxContents } from '../../warehouseApplication'
 import type { ReceivingTask } from '../../receiving';
 import type { ReceivingResult, ReceivingRequest, ClearWmsRequest, ReceivingReceipt, ReceivingOperationReceipt } from '../../receiving';
 import type { ShippingObject, ShippingReceipt, ShippingRequest } from '../../shipping';
-import type { CreateLogisticsRequest, ReturnLogisticsRequest, LogisticsOptions, TaskCreationResponse, LocationCandidate, LogisticsTask } from '../../logistics';
+import type { CreateLogisticsRequest, LogisticsOptions, TaskCreationResponse, LocationCandidate, LogisticsTask } from '../../logistics';
 import type { CancelTaskRequest, CancellationResult } from '../../logisticsCancellation';
 import type { EmptyVehicleOptions, CallEmptyVehicleRequest } from '../../emptyVehicle';
 import type { TrafficArea, TrafficAction, TrafficActionRequest } from '../../traffic';
@@ -27,7 +27,7 @@ let receivingEntries: { applicationId: string; applicationNo: string; applicatio
 let receivingHistory: Map<string, { action: string; input: ReceivingRequest | ClearWmsRequest; receipt: ReceivingReceipt; before: BoxContents[] }>;
 let shippingWms: Record<string, MaterialLine[]>;
 let shippingHistory: { request: ShippingRequest; receipt: ShippingReceipt; before: BoxContents[]; shipped: BoxContents[] }[];
-let logisticsHistory: { input: CreateLogisticsRequest | ReturnLogisticsRequest; result: TaskCreationResponse }[];
+let logisticsHistory: { input: CreateLogisticsRequest; result: TaskCreationResponse }[];
 let emptyCallHistory: { input: CallEmptyVehicleRequest; result: TaskCreationResponse }[];
 let warehouseLogisticsHistory: { input: WarehouseLogisticsRequest; result: TaskCreationResponse }[];
 let materialCallOrders: Record<string, string[]>;
@@ -202,7 +202,7 @@ export function resetMockData() {
     ['KW-SHIP-BOX', { containerType: 'BOX', containerCode: 'BOX-SHIP-SINGLE' }],
     ['KW-SHIP-EMPTY', undefined]
   ] as const) locations[code] = { location: { locationCode: code, locationName: '成品发货接驳位' }, version: 1, container, eligibility: { allowed: true } };
-  for (const suffix of ['NORMAL', 'SINGLE', 'LONG', 'BLOCKED', 'NO-END', 'FAIL', 'HIK', 'PROCESS', 'RETURN-FAIL']) {
+  for (const suffix of ['NORMAL', 'SINGLE', 'LONG', 'BLOCKED', 'NO-END', 'FAIL', 'HIK', 'PROCESS']) {
     const vehicle: Vehicle = { containerType: 'VEHICLE', containerCode: `CAR-LOG-${suffix}`, version: 1 };
     vehicles.push(vehicle);
     const locationCode = `KW-LOG-${suffix}`;
@@ -445,7 +445,7 @@ function logisticsOptions(code: unknown): LogisticsOptions {
     'KW-SHIP-CAR': ['STANDARD', 'GENERAL'], 'KW-SHIP-BOX': ['HIKVISION', 'GENERAL'],
     'KW-LOG-HIK': ['HIKVISION', 'GENERAL'], 'KW-LOG-PROCESS': ['STANDARD', 'GENERAL']
   };
-  for (const suffix of ['NORMAL', 'SINGLE', 'LONG', 'BLOCKED', 'NO-END', 'FAIL', 'RETURN-FAIL']) configurations[`KW-LOG-${suffix}`] = ['STANDARD', 'GENERAL'];
+  for (const suffix of ['NORMAL', 'SINGLE', 'LONG', 'BLOCKED', 'NO-END', 'FAIL']) configurations[`KW-LOG-${suffix}`] = ['STANDARD', 'GENERAL'];
   const config = configurations[origin.locationCode];
   if (!config) throw new Error('起始位置未配置唯一的物流品牌和任务类型');
   const [vendor, taskType] = config;
@@ -728,37 +728,30 @@ function mockData(path: string, method: string, data: Record<string, unknown>): 
     return logisticsOptions(data.scanCode);
   }
   if (method === 'POST' && path === `${prefix}/logistics/tasks`) {
-    const input = data as unknown as CreateLogisticsRequest | ReturnLogisticsRequest;
+    const input = data as unknown as CreateLogisticsRequest;
     if (typeof input.requestId !== 'string' || !/^[0-9a-f-]{36}$/i.test(input.requestId)) throw new Error('请求标识无效');
     const previous = logisticsHistory.find((entry) => entry.input.requestId === input.requestId);
     if (previous) {
       const saved = previous.input;
-      if ((saved.destinationMode || 'SPECIFIED') !== (input.destinationMode || 'SPECIFIED') ||
+      if (saved.destinationMode !== input.destinationMode ||
         saved.object.containerCode !== input.object?.containerCode || saved.object.containerType !== input.object?.containerType ||
         ['version', 'vendor', 'taskType', 'originLocationCode', 'destinationLocationCode', 'shippingNo'].some((key) =>
           saved[key as keyof CreateLogisticsRequest] !== input[key as keyof CreateLogisticsRequest])) throw new Error('相同请求标识不能用于不同任务内容');
       return previous.result;
     }
-    if (input.destinationMode !== undefined && !['SPECIFIED', 'RETURN_LINE_SIDE'].includes(input.destinationMode)) throw new Error('目标位置模式无效');
-    const returning = input.destinationMode === 'RETURN_LINE_SIDE';
-    if (returning && 'destinationLocationCode' in input) throw new Error('回库目标由后端决定，不能提交目标位置');
-    if (returning && input.object?.containerType !== 'VEHICLE') throw new Error('回库仅支持载具');
+    if (input.destinationMode !== 'SPECIFIED') throw new Error('目标位置模式无效');
     const target = requireContainer(input.object);
     const current = logisticsOptions(target.containerCode);
     if (!current.eligibility.allowed) throw new Error(current.eligibility.reason);
     if (target.version !== input.version || current.origin.locationCode !== input.originLocationCode) throw new Error('容器版本或起始位置已变化，请重新扫描');
     if (current.vendor !== input.vendor || current.taskType !== input.taskType) throw new Error('起始位置任务配置已变化，请重新扫描');
     const selected = current.destinations.find((item) => item.location.locationCode === input.destinationLocationCode);
-    if (!returning && !selected) throw new Error('目标位置不在当前允许范围内');
+    if (!selected) throw new Error('目标位置不在当前允许范围内');
     if (input.shippingNo && !shippingHistory.some((entry) => entry.receipt.shippingNo === input.shippingNo && entry.receipt.object.containerCode === target.containerCode &&
       entry.receipt.object.containerType === target.containerType && entry.receipt.canCreateLogisticsTask)) throw new Error('发货单与当前运输对象不匹配');
-    if (returning && current.origin.locationCode === 'KW-LOG-RETURN-FAIL') throw new Error('回库失败：回库位置暂不可用');
-    if (!returning && current.origin.locationCode === 'KW-LOG-FAIL') throw new Error('物流任务创建失败：目标位置暂不可用');
-    // Demonstration-only backend rules, not production line-side destination configuration.
-    const destination = returning ? current.vendor === 'HIKVISION'
-      ? { locationCode: 'KW-RETURN-HIK', locationName: '海康回库位' }
-      : { locationCode: 'KW-RETURN-STANDARD', locationName: '斯坦德回库位' } : selected!.location;
-    const result: TaskCreationResponse = { requestId: input.requestId, task: { taskId: String(nextId++), taskNo: `${returning ? 'RT' : 'WL'}-MOCK-${nextId++}`, version: 1,
+    if (current.origin.locationCode === 'KW-LOG-FAIL') throw new Error('物流任务创建失败：目标位置暂不可用');
+    const destination = selected.location;
+    const result: TaskCreationResponse = { requestId: input.requestId, task: { taskId: String(nextId++), taskNo: `WL-MOCK-${nextId++}`, version: 1,
       vendor: current.vendor, taskType: current.taskType, container: current.object, origin: current.origin, destination,
       status: 'QUEUED', statusName: '已创建', triggerMode: 'MANUAL', createdTime: new Date().toISOString() } };
     logisticsHistory.push({ input: JSON.parse(JSON.stringify(input)), result });

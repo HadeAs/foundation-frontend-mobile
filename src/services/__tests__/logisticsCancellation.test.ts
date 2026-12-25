@@ -186,10 +186,10 @@ describe('logistics cancellation', () => {
     const next = state.refresh(); state.pause(); await finish(next); expect(state.items.value[0].agvCode).toBe('AGV-002');
   });
   it('links creation to cancellation and allows creation again only after final cancellation', async () => {
-    const create = useLogisticsCreation(); await finish(create.scan('CAR-LOG-NORMAL')); await finish(create.submit());
-    expect((await finish(logisticsApi.getOptions('CAR-LOG-NORMAL'))).eligibility.allowed).toBe(false);
+    const create = useLogisticsCreation(); await finish(create.scan('KW-LOG-NORMAL')); await finish(create.submit(create.candidates.value[0]));
+    expect((await finish(logisticsApi.getOptions('KW-LOG-NORMAL'))).eligibility.allowed).toBe(false);
     const state = await scenario('CAR-LOG-NORMAL'); await finish(state.confirm());
-    expect((await finish(logisticsApi.getOptions('CAR-LOG-NORMAL'))).eligibility.allowed).toBe(true);
+    expect((await finish(logisticsApi.getOptions('KW-LOG-NORMAL'))).eligibility.allowed).toBe(true);
   });
   it('does not infer success from a mismatched receipt or an unknown correlation ID', async () => {
     const state = await scenario('CANCEL-NORMAL');

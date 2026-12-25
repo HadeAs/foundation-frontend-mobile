@@ -44,6 +44,68 @@ describe('离线物流原型工作台', () => {
     element('[data-action="scan-input"]').click();
   }
 
+  it('快速发起物流任务拒绝先扫料车，已绑定料车也不能代替库位', async () => {
+    open('logistics-create');
+    expect(element<HTMLInputElement>('[data-sequence-input]').placeholder).toBe('请扫描起始库位');
+    scan('CAR-NR-0098');
+    await vi.waitFor(() => expect(element('.nari-toast').textContent).toContain('请先扫描起始库位'));
+    expect(element('.quick-source').textContent).not.toContain('CAR-NR-0098');
+    expect(doc.querySelector('.quick-target')).toBeNull();
+    scan('KW-BOUND-CAR');
+    await vi.waitFor(() => expect(element('.quick-source').textContent).toContain('CAR-NR-0098'));
+    expect(element('.quick-source .nari-tag').parentElement?.textContent).toContain('料车');
+    scan('KW-03-02');
+    await vi.waitFor(() => expect(element('.nari-toast').textContent).toContain('请扫描料车'));
+    expect(element('.quick-source').textContent).toContain('KW-BOUND-CAR');
+    expect(doc.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('快速发起物流任务从成品发货跳转后等待扫码，仅按库位取目标', async () => {
+    const requests: { action: string; payload: unknown }[] = [];
+    doc.addEventListener('nari-mock-request', event => requests.push((event as CustomEvent).detail), true);
+    open('finished-shipping');
+    scan('CAR-NR-0098');
+    await vi.waitFor(() => expect(element<HTMLButtonElement>('[data-action="new-business-submit"]').disabled).toBe(false));
+    element('[data-action="new-business-submit"]').click();
+    const accept = await vi.waitFor(() => element('[data-modal-primary="shipping-logistics"]'));
+    accept.click();
+    expect(element('.quick-source').textContent).toContain('发货料车CAR-NR-0098');
+    expect(requests.some(r => r.action === 'logistics-options')).toBe(false);
+    scan('KW-BOUND-CAR');
+    await vi.waitFor(() => expect(element('.quick-target')).toBeTruthy());
+    element('.quick-target').click();
+    await vi.waitFor(() => expect(requests.find(r => r.action === 'logistics-create')?.payload).toMatchObject({
+      shippingNo: 'FH-20260907-001', originLocationCode: 'KW-BOUND-CAR'
+    }));
+  });
+
+  it.each([
+    ['KW-BOUND-CAR', true],
+    ['KW-03-02', false],
+  ] as const)('快速发起物流任务首扫 %s，补扫或更换料车，点目标前不写车位', async (site, rescan) => {
+    const car = 'CAR-0101';
+    const requests: { action: string; payload: unknown }[] = [];
+    doc.addEventListener('nari-mock-request', event => requests.push((event as CustomEvent).detail), true);
+    open('logistics-create');
+    scan(site);
+    await vi.waitFor(() => expect(element('.quick-source').textContent).toContain(site));
+    scan(car);
+    if (rescan) {
+      await vi.waitFor(() => expect(element('[role="dialog"]').textContent).toContain('仅更新本页信息'));
+      element('[data-modal-primary="quick-rebind"]').click();
+    }
+    await vi.waitFor(() => expect(element('.quick-source').textContent).toContain(car));
+    expect(requests.filter(r => r.action === 'logistics-options').map(r => r.payload)).toEqual([{ scanCode: site }]);
+    expect(requests.some(r => ['location-bind', 'location-unbind', 'logistics-create'].includes(r.action))).toBe(false);
+    element('.quick-target').click();
+    await vi.waitFor(() => expect(element('[data-stage]').textContent).toContain('运输任务已创建'));
+    expect(requests.filter(r => r.action === 'logistics-create').map(r => r.payload)).toEqual([
+      expect.objectContaining({ object: { containerType: 'VEHICLE', containerCode: car }, originLocationCode: site })
+    ]);
+    expect(element('.quick-source').textContent).not.toContain(car);
+    expect(doc.querySelector('.quick-target')).toBeNull();
+  });
+
   it.each([
     ['CAR-APPLY-77', '是'],
     ['CAR-NR-0098', '否'],

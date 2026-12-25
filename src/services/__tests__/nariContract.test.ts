@@ -25,8 +25,7 @@ const operation = { requestId, version: 2 };
 const items = [{ id: '9007199254741001', version: 3 }];
 const locationOperation = { locationCode: '位置/1', version: 2, container: object, containerVersion: 3 };
 const logisticsInput = { requestId, object, version: 2, vendor: 'STANDARD' as const, taskType: 'GENERAL' as const,
-  originLocationCode: '起点/1', destinationLocationCode: '终点/2' };
-const { destinationLocationCode: _target, ...returnInput } = logisticsInput;
+  originLocationCode: '起点/1', destinationMode: 'SPECIFIED' as const, destinationLocationCode: '终点/2' };
 const prefix = '/api/v1/business/nari-logistics';
 const cases: [string, string, () => Promise<unknown>][] = [
   ['get', '/boxes/bindings', () => panels.getBox('箱/1')],
@@ -86,7 +85,7 @@ const cases: [string, string, () => Promise<unknown>][] = [
     { applicationId: '9007199254741001', version: 3, boxDetailIds: ['11', '12'] }, { applicationId: '9007199254741002', version: 1, boxDetailIds: ['13'] }] })],
   ['get', '/shipping/objects', () => shipping.getObject(object.containerCode)],
   ['post', '/shipping/submit', () => shipping.submit({ ...operation, object, scanType: 'VEHICLE', scanCode: object.containerCode })],
-  ['get', '/logistics/options', () => logistics.getOptions(object.containerCode)],
+  ['get', '/logistics/options', () => logistics.getOptions(logisticsInput.originLocationCode)],
   ['post', '/logistics/tasks', () => logistics.create(logisticsInput)],
   ['post', '/receiving/confirm-vehicle-release', () => receiving.releaseVehicles({ requestId, receivingRequestId: '8ee95238-fba5-4a8b-8387-303162accef4' })],
   ['post', '/logistics/tasks/{taskId}/resume', () => cancellation.resume('9007199254741001', operation)],
@@ -103,7 +102,6 @@ const cases: [string, string, () => Promise<unknown>][] = [
   ['post', '/warehouse-logistics/tasks', () => warehouse.create({ ...operation, object, scanType: 'VEHICLE', scanCode: object.containerCode, destinationLocationCode: '终点/2' })],
   ['get', '/order-calls/candidates', () => call.getBoxes('终点/2', '订单/1')],
   ['post', '/order-calls', () => call.submit({ requestId, destinationLocationCode: '终点/2', destinationVersion: 2, orderNo: '订单/1', boxes: [{ boxCode: '箱/1', version: 3 }] })],
-  ['post', '/logistics/tasks', () => logistics.returnToWarehouse({ ...returnInput, destinationMode: 'RETURN_LINE_SIDE' })],
   ['get', '/locations/containers', () => call.getLocation('位置/1')],
   ['get', '/boxes/materials', () => receiving.getMaterials('箱/1')],
   ['get', '/boxes/materials', () => shipping.getMaterials('箱/1')],
@@ -175,6 +173,7 @@ describe('documented Nari requests', () => {
       .filter((method) => ['get', 'post'].includes(method)).map((method) => `${method} ${path}`));
     const active = [...new Set(cases.map(([method, path]) => `${method} ${prefix}${path}`))];
     const notYetIntegrated = [
+      `get ${prefix}/ass-handover-config`,
       `get ${prefix}/logistics/cancellable-tasks`,
       `post ${prefix}/line-side/inbounds/{id}/sync`,
       `post ${prefix}/line-side/inbounds`, `post ${prefix}/line-side/inbounds/preview`,
@@ -246,8 +245,8 @@ describe('documented Nari requests', () => {
     } else {
       checkFields(data, op.requestBody!.content['application/json'].schema);
       if (path === '/logistics/tasks') {
-        if (data.destinationMode === 'RETURN_LINE_SIDE') expect(data).not.toHaveProperty('destinationLocationCode');
-        else expect(data.destinationLocationCode).toBe('终点/2');
+        expect(data.destinationMode).toBe('SPECIFIED');
+        expect(data.destinationLocationCode).toBe('终点/2');
       }
     }
   });
