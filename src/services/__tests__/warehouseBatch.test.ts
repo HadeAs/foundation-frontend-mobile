@@ -5,6 +5,7 @@ import { validBatch } from '../warehouseBatch';
 import { warehouseApplicationApi as api, type ApplicationObject } from '../warehouseApplication';
 import { panelPackingApi } from '../panelPacking';
 import { ApiRequestError } from '../nariRequest';
+import type { ApplicationResult } from '../warehouseApplicationResult';
 import { seedTestSession } from './helpers/authSession';
 
 function box(code: string, panels = ['P-' + code], version = 1): ApplicationObject {
@@ -32,7 +33,7 @@ beforeEach(() => {
   });
   vi.spyOn(api, 'submitBatch').mockImplementation(async input => ({ requestId: input.requestId, applicationNo: 'JK-01',
     sapDocumentNos: ['SAP-1'], wmsPendingCreated: false, processedTime: new Date().toISOString() }));
-  vi.spyOn(api, 'submit').mockImplementation(async (_target, _version, id) => ({ requestId: id }));
+  vi.spyOn(api, 'submit').mockImplementation(async (_target, _version, id) => ({ requestId: id!, applicationNo: 'JK-02', sapDocumentNos: ['SAP-2'] }));
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -43,6 +44,74 @@ async function ready() {
 }
 
 describe('缴库申请连续扫箱', () => {
+  function saveLegacyBatch() {
+    const input = { requestId: 'old-batch', boxes: [{ boxCode: 'A', version: 1 }, { boxCode: 'B', version: 1 }] };
+    usePendingSubmission('warehouse-batch', validBatch).save(input, '整批申请结果待核实');
+    return input;
+  }
+
+  it('历史多箱申请已被 SAP 拒绝，进入页面自动核实并释放整批，重扫使用新版本和新请求号', async () => {
+    const original = saveLegacyBatch();
+    const verify = vi.spyOn(api, 'verify').mockResolvedValue({ kind: 'SAP_REJECTED', reason: '领料金额比例未达到80%' });
+    const flow = open();
+    await flow.resume();
+    expect(verify).toHaveBeenCalledWith(original.requestId);
+    expect(flow.pending.value).toBeNull();
+    expect(flow.rejection.value).toContain('80%');
+    expect(open().entries.value).toHaveLength(0);
+    expect(api.submitBatch).not.toHaveBeenCalled();
+    await flow.scan('A'); await flow.scan('B'); await flow.submit();
+    expect(api.submitBatch).toHaveBeenCalledOnce();
+    expect(vi.mocked(api.submitBatch).mock.calls[0][0]).toEqual({
+      requestId: expect.not.stringMatching(/^old-batch$/), boxes: [{ boxCode: 'A', version: 4 }, { boxCode: 'B', version: 7 }]
+    });
+  });
+
+  it('历史多箱核实慢时其他批次可提交，迟到的拒绝不能清空正在编辑的料箱', async () => {
+    saveLegacyBatch();
+    let finish!: (result: ApplicationResult) => void;
+    const verify = vi.spyOn(api, 'verify').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const flow = open();
+    const recovery = flow.resume();
+    expect(flow.disabled.value).toBe(false);
+    expect(verify).toHaveBeenCalledOnce();
+    objects.set('D', box('D'));
+    await flow.scan('C'); await flow.scan('D'); await flow.submit();
+    expect(api.submitBatch).toHaveBeenCalledOnce();
+    await flow.scan('D');
+    finish({ kind: 'SAP_REJECTED', reason: '历史申请已拒绝' });
+    await recovery;
+    expect(flow.boxes.value.map(row => row.scanCode)).toEqual(['D']);
+    expect(flow.rejection.value).toBe('');
+    expect(flow.canSubmit.value).toBe(true);
+    expect(open().entries.value).toHaveLength(0);
+  });
+
+  it('历史多箱自动核实与立即扫描同箱共用一次 GET，明确拒绝后本次扫描直接读取新资格', async () => {
+    saveLegacyBatch();
+    const verify = vi.spyOn(api, 'verify').mockResolvedValue({ kind: 'SAP_REJECTED', reason: '上次申请拒绝' });
+    const flow = open();
+    await Promise.all([flow.resume(), flow.scan('B')]);
+    expect(verify).toHaveBeenCalledOnce();
+    expect(flow.object.value?.object.version).toBe(7);
+    expect(flow.canSubmit.value).toBe(true);
+    expect(flow.entries.value).toHaveLength(0);
+    expect(api.submitBatch).not.toHaveBeenCalled();
+  });
+
+  it('历史多箱初次核实断网，追加原箱时重新查到明确拒绝，保留已有清单并允许加入', async () => {
+    saveLegacyBatch();
+    const verify = vi.spyOn(api, 'verify').mockRejectedValueOnce(new Error('断网'))
+      .mockResolvedValueOnce({ kind: 'SAP_REJECTED', reason: '已释放' });
+    const flow = open();
+    await flow.resume();
+    expect(flow.pending.value?.boxCodes).toEqual(['A', 'B']);
+    await flow.scan('C'); await flow.scan('B');
+    expect(verify).toHaveBeenCalledTimes(2);
+    expect(flow.boxes.value.map(row => row.scanCode)).toEqual(['C', 'B']);
+    expect(flow.entries.value).toHaveLength(0);
+  });
+
   it('只读已绑定的物料，重扫去重，跨箱汇总，按首次扫描顺序一次提交', async () => {
     const bind = vi.spyOn(panelPackingApi, 'bind');
     const panel = vi.spyOn(panelPackingApi, 'getPanel');
@@ -118,27 +187,30 @@ describe('缴库申请连续扫箱', () => {
     vi.mocked(api.submitBatch).mockRejectedValueOnce(new ApiRequestError('不属于同一工厂', 422));
     const flow = await ready(); await flow.submit();
     expect(flow.boxes.value).toHaveLength(2);
-    expect(flow.batchPending.value).toBeNull();
+    expect(flow.pending.value).toBeNull();
     await flow.submit();
     const calls = vi.mocked(api.submitBatch).mock.calls;
     expect(calls[1][0].requestId).not.toBe(calls[0][0].requestId);
   });
   it.each([new ApiRequestError('部分成功', 400, { sapDocumentNos: ['001'] }), new ApiRequestError('待核实', 409),
-    new ApiRequestError('未知', 503), new Error('断网')])('整批未决时禁止单独提交原箱，保留重试凭据 %s', async error => {
+    new ApiRequestError('未知', 503), new Error('断网')])('整批未决时禁止单独提交原箱，保留核实凭据 %s', async error => {
     vi.mocked(api.submitBatch).mockRejectedValueOnce(error);
     const flow = await ready(); await flow.submit();
     const input = vi.mocked(api.submitBatch).mock.calls[0][0];
-    expect(flow.batchPending.value?.input).toEqual(input);
+    expect(flow.pending.value?.input).toEqual(input);
     flow.clear(); flow.dispose();
     const next = open(); await next.scan('A');
     expect(next.object.value).toBeNull();
     expect(next.notice.value?.text).toContain('待核实');
     await next.scan('C'); await next.submit();
     expect(api.submit).toHaveBeenCalledWith({ containerType: 'BOX', containerCode: 'C' }, 1, expect.any(String));
-    expect(next.batchPending.value?.input).toEqual(input);
-    await next.submit();
-    expect(vi.mocked(api.submitBatch).mock.calls[1][0]).toEqual(input);
-    expect(next.batchPending.value).toBeNull();
+    next.selectPending(input.requestId);
+    expect(next.pending.value?.input).toEqual(input);
+    const verify = vi.spyOn(api, 'verify').mockResolvedValue({ kind: 'SAP_REJECTED', reason: '领料金额比例不足' });
+    await next.verify();
+    expect(verify).toHaveBeenCalledWith(input.requestId);
+    expect(api.submitBatch).toHaveBeenCalledOnce();
+    expect(next.pending.value).toBeNull();
   });
   it('单箱待核实记录不能混进新的多箱申请', async () => {
     vi.mocked(api.submit).mockRejectedValueOnce(new Error('网络异常'));
@@ -149,14 +221,14 @@ describe('缴库申请连续扫箱', () => {
     await flow.scan('C'); await flow.submit();
     expect(api.submitBatch).toHaveBeenCalledOnce();
     await flow.scan('B');
-    expect(flow.pending.value?.input.object.containerCode).toBe('B');
+    expect(flow.pending.value?.boxCodes).toEqual(['B']);
   });
   it('兼容旧版单箱批量待核实记录，不拆单、不自动重发、不允许通过整车重复提交', async () => {
     const input = { requestId: 'original-batch', boxes: [{ boxCode: 'A', version: 2 }] };
     usePendingSubmission('warehouse-batch', validBatch).save(input, '待核实');
     const flow = open();
     flow.resume();
-    expect(flow.batchPending.value?.input).toEqual(input);
+    expect(flow.pending.value?.input).toEqual(input);
     const vehicle = box('A');
     vehicle.scanCode = vehicle.object.containerCode = 'CAR';
     vehicle.scanType = vehicle.object.containerType = 'VEHICLE';
@@ -165,10 +237,13 @@ describe('缴库申请连续扫箱', () => {
     expect(flow.object.value).toBeNull();
     expect(flow.notice.value?.text).toContain('待核实');
     expect(api.submitBatch).not.toHaveBeenCalled();
-    await flow.submit();
-    expect(api.submitBatch).toHaveBeenCalledWith(input);
+    const verify = vi.spyOn(api, 'verify').mockResolvedValue({ kind: 'SUCCEEDED',
+      receipt: { requestId: input.requestId, applicationNo: 'JK-01', sapDocumentNos: ['SAP-1'] } });
+    await flow.verify();
+    expect(verify).toHaveBeenCalledWith(input.requestId);
+    expect(api.submitBatch).not.toHaveBeenCalled();
     expect(api.submit).not.toHaveBeenCalled();
-    expect(flow.batchPending.value).toBeNull();
+    expect(flow.pending.value).toBeNull();
   });
   it('识别同一料箱的其他扫码值时定位原箱，不重复加入', async () => {
     const flow = await ready();

@@ -62,9 +62,11 @@ export function isBoxDetailId(value: unknown): value is string {
   return typeof value === 'string' && /^[1-9][0-9]*$/.test(value);
 }
 
-export async function pendingBoxOptions(app: PendingApplication): Promise<NotShelvingBox[]> {
+type PendingBoxScope = Pick<PendingApplication, 'applicationId' | 'version' | 'totalBoxCount' | 'receivedBoxCount'> & { applicationNo?: string };
+
+export async function pendingBoxOptions(app: PendingBoxScope): Promise<NotShelvingBox[]> {
   const result = await pendingReceivingApi.options(app.applicationId);
-  if (!result || result.applicationId !== app.applicationId || result.applicationNo !== app.applicationNo || result.version !== app.version) {
+  if (!result || result.applicationId !== app.applicationId || (app.applicationNo != null && result.applicationNo !== app.applicationNo) || result.version !== app.version) {
     throw new Error('申请已变化，请刷新清单后重新选箱');
   }
   if (!Array.isArray(result.boxes) || result.boxes.length > app.totalBoxCount - app.receivedBoxCount ||

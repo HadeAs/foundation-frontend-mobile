@@ -1,5 +1,6 @@
 import { request } from './nariRequest';
 import type { Eligibility } from './panelPacking';
+import type { BoxStatistics } from './pendingLoad';
 
 export interface DirectVehicle { vehicleCode: string; displayName: string; version: number }
 export interface DirectBox { boxCode: string; displayName: string; version: number }
@@ -8,7 +9,7 @@ export interface DirectBindingLine { bindingId: string; bindingVersion: number; 
 export interface DirectVehicleBindings { vehicle: DirectVehicle; bindings: DirectBindingLine[]; bindingCount: number }
 export interface DirectBoxCandidate {
   vehicle: DirectVehicle;
-  box: DirectBox;
+  box: DirectBox & BoxStatistics;
   currentBinding: DirectBindingSnapshot | null;
   currentVehicle: DirectVehicle | null;
   requiresRebindConfirmation: boolean;

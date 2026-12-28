@@ -6,7 +6,7 @@ import type { ApplicationObject, BoxContents } from '../../warehouseApplication'
 import type { ReceivingTask } from '../../receiving';
 import type { ReceivingResult, ReceivingRequest, ClearWmsRequest, ReceivingReceipt, ReceivingOperationReceipt } from '../../receiving';
 import type { ShippingObject, ShippingReceipt, ShippingRequest } from '../../shipping';
-import type { CreateLogisticsRequest, LogisticsOptions, TaskCreationResponse, LocationCandidate, LogisticsTask } from '../../logistics';
+import type { CreateLogisticsRequest, LogisticsOptions, TaskCreationResponse, DestinationLocation, LocationCandidate, LogisticsTask } from '../../logistics';
 import type { CancelTaskRequest, CancellationResult } from '../../logisticsCancellation';
 import type { EmptyVehicleOptions, CallEmptyVehicleRequest } from '../../emptyVehicle';
 import type { TrafficArea, TrafficAction, TrafficActionRequest } from '../../traffic';
@@ -208,6 +208,7 @@ export function resetMockData() {
     const locationCode = `KW-LOG-${suffix}`;
     locations[locationCode] = { location: { locationCode, locationName: '物流起始接驳位' }, version: 1, container: vehicle, eligibility: { allowed: true } };
   }
+  locations['KW-LOG-EMPTY'] = { location: { locationCode: 'KW-LOG-EMPTY', locationName: '空起点' }, version: 1, eligibility: { allowed: true } };
   for (const suffix of ['NORMAL', 'SINGLE', 'LONG', 'FAIL', 'BLOCKED', 'NO-END', 'DETAIL-FAIL']) {
     const vehicle: Vehicle = { containerType: 'VEHICLE', containerCode: `CAR-WH-${suffix}`, version: 1 };
     vehicles.push(vehicle);
@@ -436,16 +437,16 @@ function shippingObject(raw: unknown): ShippingObject {
     object: { ...object, location: containerLocation(object)?.location }, boxes: contents,
     totalMaterialQuantity: contents.reduce((sum, box) => sum + box.materialQuantity, 0), eligibility: { allowed: !reason, reason } };
 }
-function logisticsOptions(code: unknown): LogisticsOptions {
-  const resolved = shippingObject(code);
-  const origin = resolved.object.location;
+function logisticsOptions(code: unknown, vehicleCode?: string): LogisticsOptions {
+  const resolved = shippingObject(vehicleCode || code);
+  const origin = vehicleCode ? locations[String(code)]?.location : resolved.object.location;
   if (!origin) throw new Error('无法确定起始位置，请先绑定位置');
   // Explicit fixture configuration belongs to the mock backend, never inferred by the page.
   const configurations: Record<string, [LogisticsOptions['vendor'], LogisticsOptions['taskType']]> = {
     'KW-SHIP-CAR': ['STANDARD', 'GENERAL'], 'KW-SHIP-BOX': ['HIKVISION', 'GENERAL'],
     'KW-LOG-HIK': ['HIKVISION', 'GENERAL'], 'KW-LOG-PROCESS': ['STANDARD', 'GENERAL']
   };
-  for (const suffix of ['NORMAL', 'SINGLE', 'LONG', 'BLOCKED', 'NO-END', 'FAIL']) configurations[`KW-LOG-${suffix}`] = ['STANDARD', 'GENERAL'];
+  for (const suffix of ['NORMAL', 'SINGLE', 'LONG', 'BLOCKED', 'NO-END', 'FAIL', 'EMPTY']) configurations[`KW-LOG-${suffix}`] = ['STANDARD', 'GENERAL'];
   const config = configurations[origin.locationCode];
   if (!config) throw new Error('起始位置未配置唯一的物流品牌和任务类型');
   const [vendor, taskType] = config;
@@ -453,25 +454,29 @@ function logisticsOptions(code: unknown): LogisticsOptions {
   const destinations = Array.from({ length: count }, (_, index) => {
     const floor = index < Math.ceil(count / 2) ? 1 : 2;
     const area = index % 2 + 1;
-    const location: LocationCandidate = { locationCode: `DEST-${String(index + 1).padStart(3, '0')}`, locationName: `${index + 1}号接驳位`,
-      floorCode: `F${floor}`, floorName: floor === 1 ? '一层' : '二层', areaCode: `A${area}`, areaName: area === 1 ? '成品区' : '缓存区' };
+    const location: DestinationLocation = { locationCode: `DEST-${String(index + 1).padStart(3, '0')}`, locationName: `${index + 1}号接驳位`,
+      floorCode: `F${floor}`, floorName: floor === 1 ? '一层' : '二层', areaCode: 'A', areaName: '物理区', storageCode: `S${area}`, storageName: area === 1 ? '成品区' : '缓存区' };
     return { location, recommended: index === 0 };
-  }).sort((a, b) => a.location.floorCode.localeCompare(b.location.floorCode) || a.location.areaCode.localeCompare(b.location.areaCode) || a.location.locationCode.localeCompare(b.location.locationCode));
+  }).sort((a, b) => a.location.floorCode.localeCompare(b.location.floorCode) || a.location.storageCode.localeCompare(b.location.storageCode) || a.location.locationCode.localeCompare(b.location.locationCode));
   const existing = [...logisticsHistory, ...emptyCallHistory, ...warehouseLogisticsHistory].some((entry) => !cancelledTasks.has(entry.result.task.taskId) && entry.result.task.container.containerType === resolved.object.containerType && entry.result.task.container.containerCode === resolved.object.containerCode);
   const reason = existing ? '该容器已存在未结束物流任务' : origin.locationCode === 'KW-LOG-BLOCKED' ? '当前对象状态不允许创建物流任务' : undefined;
   const returnReason = reason || (resolved.object.containerType !== 'VEHICLE' ? '当前容器不支持回库' : undefined);
-  return { object: resolved.object, origin, vendor, taskType, destinations, recommendedDestination: destinations.find((item) => item.recommended)?.location,
+  return { requiresVehicleScan: false, object: resolved.object, origin, vendor, taskType, destinations, recommendedDestination: destinations.find((item) => item.recommended)?.location,
     eligibility: { allowed: !reason, reason }, returnLineSideEligibility: returnReason ? { allowed: false, reason: returnReason } : { allowed: true, reason: null } };
 }
-function warehouseLogisticsOptions(raw: unknown): WarehouseLogisticsOptions {
+function vehicleSnapshot(site: string, vehicle: string, version: number) {
+  return [site, vehicle, version].join('|').padEnd(64, '0').slice(0, 64);
+}
+function warehouseLogisticsOptions(raw: unknown, vehicleCode?: string): WarehouseLogisticsOptions {
   if (typeof raw !== 'string' || !raw.trim() || raw.length > 128) throw new Error('扫描编码无效');
   const vehicleMatches = vehicles.filter((vehicle) => vehicle.containerCode === raw);
   const location = locations[raw];
   const matches = vehicleMatches.length + Number(!!location);
   if (!matches) throw new MockHttpError('载具或位置编码不存在', 404);
   if (matches !== 1) throw new Error('该编码无法唯一识别载具或位置');
-  if (location && !location.container) throw new Error('当前位置没有有效关联容器');
-  const target = location?.container || vehicleMatches[0];
+  if (location && !location.container && !vehicleCode) throw new Error('当前位置没有有效关联容器');
+  const target = vehicleCode ? vehicles.find(item => item.containerCode === vehicleCode) : location?.container || vehicleMatches[0];
+  if (!target) throw new Error('指定载具不存在');
   const object = requireContainer(target);
   if (object.containerType === 'BOX') throw new Error('当前位置绑定的是料箱，不允许缴库发起');
   const origin = location?.location || containerLocation(object)?.location;
@@ -486,11 +491,12 @@ function warehouseLogisticsOptions(raw: unknown): WarehouseLogisticsOptions {
   const count = origin.locationCode === 'KW-WH-SINGLE' ? 1 : origin.locationCode === 'KW-WH-LONG' ? 225 : 3;
   const destinations = Array.from({ length: count }, (_, i) => {
     const floor = i < Math.ceil(count / 2) ? 1 : 2; const area = i % 2 + 1;
-    const candidate: LocationCandidate = { locationCode: `WH-DEST-${String(i + 1).padStart(3, '0')}`, locationName: `${i + 1}号入库接驳台`,
-      floorCode: `F${floor}`, floorName: floor === 1 ? '一层' : '二层', areaCode: `A${area}`, areaName: area === 1 ? '成品库' : '暂存库' };
+    const candidate: DestinationLocation = { locationCode: `WH-DEST-${String(i + 1).padStart(3, '0')}`, locationName: `${i + 1}号入库接驳台`,
+      floorCode: `F${floor}`, floorName: floor === 1 ? '一层' : '二层', areaCode: 'A', areaName: '物理区', storageCode: `S${area}`, storageName: area === 1 ? '成品库' : '暂存库' };
     return { location: candidate, recommended: i === (count === 1 ? 0 : 1) };
-  }).sort((a, b) => a.location.floorCode.localeCompare(b.location.floorCode) || a.location.areaCode.localeCompare(b.location.areaCode) || a.location.locationCode.localeCompare(b.location.locationCode));
-  return { object: { ...object, location: origin }, origin, vendor: 'STANDARD', taskType: 'GENERAL',
+  }).sort((a, b) => a.location.floorCode.localeCompare(b.location.floorCode) || a.location.storageCode.localeCompare(b.location.storageCode) || a.location.locationCode.localeCompare(b.location.locationCode));
+  return { requiresVehicleScan: false, object: { ...object, location: containerLocation(object)?.location }, origin, vendor: 'STANDARD', taskType: 'GENERAL',
+    ...(vehicleCode ? { bindingSnapshot: vehicleSnapshot(origin.locationCode, vehicleCode, object.version) } : {}),
     boxes: contents, totalMaterialQuantity: contents.reduce((sum, box) => sum + box.materialQuantity, 0),
     destinations, recommendedDestination: destinations.find((item) => item.recommended)!.location, eligibility: { allowed: true } };
 }
@@ -590,8 +596,14 @@ function mockData(path: string, method: string, data: Record<string, unknown>): 
     return result;
   }
   if (method === 'GET' && path === `${prefix}/warehouse-logistics/options`) {
-    if (Object.keys(data).some((key) => key !== 'scanCode')) throw new Error('缴库发起查询仅接收 scanCode');
-    return warehouseLogisticsOptions(data.scanCode);
+    if (Object.keys(data).some(key => !['scanCode', 'vehicleCode'].includes(key))) throw new Error('缴库查询参数无效');
+    if (data.scanCode === 'KW-WH-EMPTY' && !data.vehicleCode) {
+      const { destinations } = warehouseLogisticsOptions('KW-WH-NORMAL');
+      return { origin: locations['KW-WH-EMPTY'].location, requiresVehicleScan: true, vendor: 'STANDARD', taskType: 'GENERAL',
+        boxes: [], totalMaterialQuantity: 0, destinations: destinations.map(item => ({ ...item, recommended: false })),
+        eligibility: { allowed: false, reason: '请补扫载具' } };
+    }
+    return warehouseLogisticsOptions(data.scanCode, data.vehicleCode as string | undefined);
   }
   if (method === 'POST' && path === `${prefix}/warehouse-logistics/tasks`) {
     const input = data as unknown as WarehouseLogisticsRequest;
@@ -600,10 +612,11 @@ function mockData(path: string, method: string, data: Record<string, unknown>): 
     const previous = warehouseLogisticsHistory.find((entry) => entry.input.requestId === input.requestId);
     if (previous) {
       if (previous.input.object.containerCode !== input.object?.containerCode || previous.input.object.containerType !== input.object?.containerType ||
-          ['scanType', 'scanCode', 'version', 'destinationLocationCode'].some((key) => previous.input[key as keyof WarehouseLogisticsRequest] !== input[key as keyof WarehouseLogisticsRequest])) throw new Error('相同请求标识不能用于不同缴库任务内容');
+          ['scanType', 'scanCode', 'version', 'destinationLocationCode', 'bindingSnapshot'].some((key) => previous.input[key as keyof WarehouseLogisticsRequest] !== input[key as keyof WarehouseLogisticsRequest])) throw new Error('相同请求标识不能用于不同缴库任务内容');
       return previous.result;
     }
-    const current = warehouseLogisticsOptions(input.scanCode);
+    const current = warehouseLogisticsOptions(input.scanCode, input.bindingSnapshot ? input.object.containerCode : undefined);
+    if (input.bindingSnapshot !== current.bindingSnapshot) throw new MockHttpError('车位关系已变化', 409);
     const scanType = locations[input.scanCode] ? 'LOCATION' : 'VEHICLE';
     if (scanType !== input.scanType || current.object.containerCode !== input.object?.containerCode || current.object.containerType !== input.object?.containerType) throw new Error('扫描对象或位置关联已变化，请重新扫描');
     if (current.object.version !== input.version) throw new MockHttpError('容器版本已变化，请重新扫描', 409);
@@ -724,8 +737,16 @@ function mockData(path: string, method: string, data: Record<string, unknown>): 
     return result;
   }
   if (method === 'GET' && path === `${prefix}/logistics/options`) {
-    if (Object.keys(data).some((key) => key !== 'scanCode')) throw new Error('物流查询仅接收 scanCode');
-    return logisticsOptions(data.scanCode);
+    if (Object.keys(data).some(key => !['scanCode', 'vehicleCode'].includes(key))) throw new Error('物流查询参数无效');
+    if (data.scanCode === 'KW-LOG-EMPTY' && !data.vehicleCode) {
+      const { destinations } = logisticsOptions('KW-LOG-NORMAL');
+      const eligibility = { allowed: false, reason: '请补扫料车' };
+      return { origin: locations['KW-LOG-EMPTY'].location, requiresVehicleScan: true, vendor: 'STANDARD', taskType: 'GENERAL',
+        destinations, eligibility, returnLineSideEligibility: eligibility };
+    }
+    const options = logisticsOptions(data.scanCode, data.vehicleCode as string | undefined);
+    if (!data.vehicleCode) return options;
+    return { ...options, bindingSnapshot: vehicleSnapshot(options.origin.locationCode, options.object.containerCode, options.object.version) };
   }
   if (method === 'POST' && path === `${prefix}/logistics/tasks`) {
     const input = data as unknown as CreateLogisticsRequest;
@@ -735,13 +756,15 @@ function mockData(path: string, method: string, data: Record<string, unknown>): 
       const saved = previous.input;
       if (saved.destinationMode !== input.destinationMode ||
         saved.object.containerCode !== input.object?.containerCode || saved.object.containerType !== input.object?.containerType ||
-        ['version', 'vendor', 'taskType', 'originLocationCode', 'destinationLocationCode', 'shippingNo'].some((key) =>
+        ['version', 'vendor', 'taskType', 'originLocationCode', 'destinationLocationCode', 'shippingNo', 'bindingSnapshot'].some((key) =>
           saved[key as keyof CreateLogisticsRequest] !== input[key as keyof CreateLogisticsRequest])) throw new Error('相同请求标识不能用于不同任务内容');
       return previous.result;
     }
     if (input.destinationMode !== 'SPECIFIED') throw new Error('目标位置模式无效');
     const target = requireContainer(input.object);
-    const current = logisticsOptions(target.containerCode);
+    const current = input.bindingSnapshot ? logisticsOptions(input.originLocationCode, target.containerCode) : logisticsOptions(target.containerCode);
+    if (input.bindingSnapshot && input.bindingSnapshot !== vehicleSnapshot(input.originLocationCode, target.containerCode, target.version))
+      throw new MockHttpError('车位关系已变化', 409);
     if (!current.eligibility.allowed) throw new Error(current.eligibility.reason);
     if (target.version !== input.version || current.origin.locationCode !== input.originLocationCode) throw new Error('容器版本或起始位置已变化，请重新扫描');
     if (current.vendor !== input.vendor || current.taskType !== input.taskType) throw new Error('起始位置任务配置已变化，请重新扫描');
@@ -798,6 +821,9 @@ function mockData(path: string, method: string, data: Record<string, unknown>): 
     const { box } = requireBox(data.boxCode);
     const contents = boxContents(box.containerCode);
     return { box, sourceSystem: 'LES', materials: contents.materials, totalQuantity: contents.materialQuantity };
+  }
+  if (method === 'GET' && path === `${prefix}/receiving/application-scan`) {
+    throw new MockHttpError('未找到对应箱或缴库申请', 404);
   }
   if (method === 'GET' && path === `${prefix}/receiving/tasks`) {
     if (Object.keys(data).some((key) => !['scanCode', 'taskId'].includes(key))) throw new Error('接收查询仅接收 scanCode 及可选 taskId');
@@ -944,7 +970,12 @@ function mockData(path: string, method: string, data: Record<string, unknown>): 
     const slot = requireSlot(data.slotCode);
     return { ...slot, eligibility: slot.box ? { allowed: false, reason: `该载具库位已装载箱子 ${slot.box.containerCode}` } : slot.eligibility };
   }
-  if (method === 'GET' && path === `${prefix}/loading/boxes`) return loadingBox(data.boxCode);
+  if (method === 'GET' && path === `${prefix}/loading/boxes`) {
+    const candidate = loadingBox(data.boxCode);
+    const { bindings, totalQuantity } = requireBox(data.boxCode);
+    const orderNos = [...new Set(bindings.map(item => item.orderNo.trim()).filter(Boolean))];
+    return { ...candidate, box: { ...candidate.box, materialQuantity: totalQuantity, orderNos } };
+  }
   if (method === 'GET' && path === `${prefix}/vehicles/loads`) return vehicleLoads(data.vehicleCode);
   if (method === 'POST' && [`${prefix}/loading/unload-selected`, `${prefix}/loading/unload-all`].includes(path)) {
     const vehicle = requireVehicle(data.vehicleCode);

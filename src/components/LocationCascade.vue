@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { locationPath, type LocationCandidate } from '../services/logistics';
-const props = withDefaults(defineProps<{ locations: LocationCandidate[]; selected?: LocationCandidate | null; title?: string }>(), { title: '选择目标位置' });
+const props = withDefaults(defineProps<{ locations: LocationCandidate[]; selected?: LocationCandidate | null; title?: string; byStorage?: boolean }>(), { title: '选择目标位置' });
 const emit = defineEmits<{ confirm: [location: LocationCandidate]; cancel: [] }>();
 const floor = ref(props.selected?.floorCode || '');
-const area = ref(props.selected?.areaCode || '');
+const groupLabel = computed(() => props.byStorage ? '功能区' : '区域');
+const groupCode = (item: LocationCandidate) => props.byStorage ? item.storageCode : item.areaCode;
+const groupName = (item: LocationCandidate) => props.byStorage ? item.storageName : item.areaName;
+const area = ref(props.selected ? groupCode(props.selected) || '' : '');
 const code = ref(props.selected?.locationCode || '');
 const floors = computed(() => [...new Map(props.locations.map((item) => [item.floorCode, { code: item.floorCode, name: item.floorName }])).values()]);
-const areas = computed(() => [...new Map(props.locations.filter((item) => item.floorCode === floor.value).map((item) => [item.areaCode, { code: item.areaCode, name: item.areaName }])).values()]);
-const slots = computed(() => props.locations.filter((item) => item.floorCode === floor.value && item.areaCode === area.value));
+const areas = computed(() => [...new Map(props.locations.filter((item) => item.floorCode === floor.value).map((item) => [groupCode(item), { code: groupCode(item), name: groupName(item) }])).values()]);
+const slots = computed(() => props.locations.filter((item) => item.floorCode === floor.value && groupCode(item) === area.value));
 const selected = computed(() => slots.value.find((item) => item.locationCode === code.value));
 function changeFloor(event: { detail: { value: string | number } }) { floor.value = floors.value[Number(event.detail.value) - 1]?.code || ''; area.value = ''; code.value = ''; }
 function changeArea(event: { detail: { value: string | number } }) { area.value = areas.value[Number(event.detail.value) - 1]?.code || ''; code.value = ''; }
@@ -24,15 +27,15 @@ function changeSlot(event: { detail: { value: string | number } }) { code.value 
         <picker mode="selector" :range="['请选择楼层', ...floors.map(item => item.name)]" :value="floors.findIndex(item => item.code === floor) + 1" @change="changeFloor">
           <view class="field">{{ floors.find(item => item.code === floor)?.name || '请选择楼层' }}<text>⌄</text></view>
         </picker>
-        <view class="label">区域</view>
-        <picker mode="selector" :disabled="!floor" :range="['请选择区域', ...areas.map(item => item.name)]" :value="areas.findIndex(item => item.code === area) + 1" @change="changeArea">
-          <view class="field" :class="{ muted: !floor }">{{ areas.find(item => item.code === area)?.name || '请选择区域' }}<text>⌄</text></view>
+        <view class="label">{{ groupLabel }}</view>
+        <picker mode="selector" :disabled="!floor" :range="['请选择' + groupLabel, ...areas.map(item => item.name)]" :value="areas.findIndex(item => item.code === area) + 1" @change="changeArea">
+          <view class="field" :class="{ muted: !floor }">{{ areas.find(item => item.code === area)?.name || '请选择' + groupLabel }}<text>⌄</text></view>
         </picker>
         <view class="label">库位名称</view>
         <picker mode="selector" :disabled="!area" :range="['请选择库位', ...slots.map(item => item.locationName)]" :value="slots.findIndex(item => item.locationCode === code) + 1" @change="changeSlot">
           <view class="field" :class="{ muted: !area }">{{ selected?.locationName || '请选择库位' }}<text>⌄</text></view>
         </picker>
-        <view v-if="selected" class="path">{{ locationPath(selected) }}</view>
+        <view v-if="selected" class="path">{{ locationPath(selected, byStorage) }}</view>
       </view>
       <view class="actions"><button @tap="emit('cancel')">取消</button><button class="primary" :disabled="!selected" @tap="selected && emit('confirm', selected)">确认选择</button></view>
     </view>

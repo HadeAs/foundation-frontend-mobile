@@ -8,13 +8,25 @@ import ScanInput from '../../components/ScanInput.vue';
 import { useScanPageLifecycle } from '../../composables/useScanPageLifecycle';
 import { useKeyboardScanner } from '../../composables/useKeyboardScanner';
 import { usePdaScanner } from '../../composables/usePdaScanner';
+import { vehicleCode } from '../../composables/useWarehouseApplicationPending';
 import { useWarehouseApplication } from '../../composables/useWarehouseApplication';
 import type { MaterialLine } from '../../services/vehicleLoading';
 import MaterialRows from '../../components/MaterialRows.vue';
 
 const flow = useWarehouseApplication();
 const { pending, storageError, object, orders, completedVehicle, busy, writing, disabled, canSubmit, notice, notify,
-  clear, resume, scan, submit, boxes, totals, collecting, batchPending, removeBox } = flow;
+  clear, resume, scan, submit, verify, canVerify, entries, selectPending, rejection, rejectionMessage, boxes, totals, collecting, removeBox } = flow;
+const transientNotice = computed(() => {
+  const text = notice.value?.text;
+  return text === pending.value?.reason || text === rejection.value ? '' : text;
+});
+const pendingLabels = computed(() => entries.value.map(row =>
+  (vehicleCode(row.input) || row.boxCodes[0]) + ' · ' + row.boxCodes.length + ' 箱'));
+const selectedIndex = computed(() => Math.max(0, entries.value.indexOf(pending.value!)));
+function changePending(event: { detail: { value: string | number } }) {
+  const row = entries.value[Number(event.detail.value)];
+  if (row) selectPending(row.input.requestId);
+}
 const contentStateNames = { UNKNOWN: '未确认', EMPTY: '已确认空载', LOADED: '已确认非空' };
 const input = ref('');
 const cards = computed(() => boxes.value.map((row, index) => ({ row, index })).reverse());
@@ -92,7 +104,7 @@ onBackPress(() => {
       <button class="nav-back" :disabled="busy || !!selection || !!batchDetail || !!completedVehicle" @tap="goBack">‹ 返回</button>
       <view class="app-nav__title">缴库申请</view><view />
     </view>
-    <OperationNotice :text="notice?.text" :error="notice?.error" />
+    <OperationNotice :text="transientNotice" :error="notice?.error" />
     <view class="scan-top">
       <ScanInput v-model="input" :placeholder="collecting ? '继续扫描或输入料箱编码' : '扫描或输入载具/箱子编码'"
         :disabled="scanDisabled" show-scan-button compact inline-errors @scan="handleScan" @error="notify($event, true)" />
@@ -108,18 +120,38 @@ onBackPress(() => {
       <view v-if="busy" class="processing" role="status">处理中…</view>
     </view>
     <view class="content">
-      <PendingSubmission v-if="(pending && !writing) || storageError" :code="pending?.input.object.containerCode" :request-id="pending?.input.requestId"
-        :hint="storageError ? undefined : '可继续扫描其他箱或料车。核实本容器结果后，可重试原请求。'"
-        :reason="pending?.reason" :storage-error="storageError" :busy="busy" @reload="resume" />
-      <scroll-view v-else-if="batchPending && !writing" class="list-scroll" scroll-y>
-        <view class="card">
-          <view class="card-heading">整批申请待核实</view>
-          <view class="info">{{ batchPending.reason }}</view>
-          <view class="info">{{ batchPending.input.requestId }}</view>
-          <view v-for="item in batchPending.input.boxes" :key="item.boxCode" class="info">{{ item.boxCode }}</view>
+      <PendingSubmission v-if="storageError" :storage-error="storageError" :busy="busy" @reload="resume" />
+      <template v-else-if="!object && !writing">
+        <picker v-if="entries.length > 1" :range="pendingLabels" :value="selectedIndex" :disabled="scanDisabled" @change="changePending">
+          <view class="pending-link">待核实申请 {{ entries.length }} 笔 · {{ pending ? '切换申请' : '查看申请' }} ›</view>
+        </picker>
+        <button v-else-if="entries.length && !pending" class="pending-link" :disabled="scanDisabled" @tap="selectPending(entries[0].input.requestId)">查看待核实申请（1 笔） ›</button>
+        <scroll-view v-if="pending" :key="pending.input.requestId" class="list-scroll" scroll-y>
+          <view class="card pending-submission">
+            <view class="card-heading">{{ pending.conflict ? '请求号冲突' : pending.kind === 'SAP_PARTIAL' ? 'SAP 已受理部分订单' : pending.kind === 'SAP_UNKNOWN' ? 'SAP 缴库结果暂无法确认' : '缴库申请待核实' }}</view>
+            <view class="verify-reason">{{ pending.reason }}</view>
+            <view v-if="pending.recordReason && pending.recordReason !== pending.reason">{{ pending.recordReason }}</view>
+            <view v-if="pending.conflict">请联系管理员核对原账号和请求体，勿重复提交。</view>
+            <view v-else-if="pending.kind === 'SAP_PARTIAL'">请管理员逐单核对已生成的单号和未成功的订单，勿整批或拆箱重提。</view>
+            <view v-else-if="pending.kind === 'SAP_UNKNOWN'">请管理员核查原申请是否已生成缴库单，勿更换请求号重提。</view>
+            <view v-else>请稍后核实原请求或联系管理员，勿重复提交。</view>
+            <view class="verify-note">可继续扫描其他无关料箱或料车。</view>
+            <view>请求号：{{ pending.input.requestId }}</view>
+            <view v-if="vehicleCode(pending.input)">料车：{{ vehicleCode(pending.input) }}</view>
+            <view v-if="pending.boxCodes.length">涉及料箱（{{ pending.boxCodes.length }} 箱）</view>
+            <view v-else>旧版申请未保存箱号，请联系管理员核对原车料箱。</view>
+            <view v-for="code in pending.boxCodes" :key="code">{{ code }}</view>
+          </view>
+        </scroll-view>
+        <view v-else-if="rejection" class="card pending-submission rejection">
+          <view class="card-heading">本次缴库申请未通过</view>
+          <view v-if="rejectionMessage">{{ rejectionMessage }}</view>
+          <view class="verify-reason">{{ rejection }}</view>
+          <view>请按提示处理后重新扫码申请。</view>
         </view>
-      </scroll-view>
-      <view v-else-if="!object" class="card empty">请先扫描料车或料箱<view class="empty-hint">可连续扫描多个料箱，一次确认申请</view></view>
+        <view v-else class="card empty">请先扫描料车或料箱<view class="empty-hint">可连续扫描多个料箱，一次确认申请</view></view>
+      </template>
+      <view v-else-if="!object" />
       <scroll-view v-else-if="collecting" class="list-scroll" scroll-y :scroll-into-view="scrollTarget">
         <view v-for="{ row, index } in cards" :key="row.object.containerCode" :id="'batch-card-' + index">
           <WarehouseBatchCard :row="row" :index="index" :locked="scanDisabled"
@@ -163,8 +195,11 @@ onBackPress(() => {
     </view>
     <view class="footer">
       <button :disabled="scanDisabled" @tap="clearPage">清空页面</button>
-      <button class="primary" :disabled="!canSubmit || scanDisabled" @tap="submit">
-        {{ writing ? '提交中…' : pending || batchPending ? '重试原请求' : collecting ? '确认申请（' + boxes.length + ' 箱）' : '确认申请' }}
+      <button v-if="pending && !writing" class="primary" :disabled="!canVerify" @tap="verify">
+        {{ busy ? '核实中…' : '核实原请求' }}
+      </button>
+      <button v-else class="primary" :disabled="!canSubmit || scanDisabled" @tap="submit">
+        {{ writing ? '提交中…' : collecting ? '确认申请（' + boxes.length + ' 箱）' : '确认申请' }}
       </button>
     </view>
     <view v-if="batchDetail" class="modal-mask">
@@ -187,7 +222,8 @@ onBackPress(() => {
         <view class="modal-content">
           <view>整车缴库申请成功</view>
           <view>料车编号：{{ completedVehicle.code }}</view>
-          <view v-if="completedVehicle.sapNos.length">缴库单号：{{ completedVehicle.sapNos.join('、') }}</view>
+          <view>申请单号：{{ completedVehicle.applicationNo }}</view>
+          <view>缴库单号：{{ completedVehicle.sapNos.join('、') }}</view>
         </view>
         <view class="modal-actions"><button :disabled="busy" @tap="dismissWarehouseLogistics">否</button><button class="primary" :disabled="busy" @tap="openWarehouseLogistics">是</button></view>
       </view>
@@ -220,6 +256,13 @@ button:focus-visible { outline: 2px solid #0d9496; outline-offset: 2px; }
 .nav-back { border: 0; background: transparent; color: white; text-align: left; }
 .scan-top { padding: 16rpx 20rpx 0; flex-shrink: 0; }
 .content { flex: 1; height: 0; min-height: 0; padding: 14rpx 20rpx 0; display: flex; flex-direction: column; }
+.pending-link { display: block; text-align: center; font-size: 26rpx; padding: 14rpx; height: auto; line-height: 1.4; color: #087779; margin: 0 0 14rpx; background: white; border: 1px solid #cee1e3; border-radius: 10rpx; }
+.pending-submission { padding: 0 20rpx 18rpx; font-size: 26rpx; line-height: 1.5; overflow-wrap: anywhere; }
+.rejection { min-height: 0; overflow-y: auto; }
+.pending-submission > view { margin-top: 10rpx; }
+.pending-submission .card-heading { padding: 4rpx 0 14rpx; }
+.verify-reason { color: #a32626; }
+.verify-note { color: #087779; padding-bottom: 14rpx; border-bottom: 1px solid #dfebed; }
 .object-card { margin-top: 14rpx; }
 .card { background: white; border: 1px solid #cee1e3; border-radius: 10rpx; overflow: hidden; }
 .card + .card { margin-top: 14rpx; }

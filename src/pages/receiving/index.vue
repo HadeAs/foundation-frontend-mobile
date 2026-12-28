@@ -12,9 +12,23 @@ import { useReceiving } from '../../composables/useReceiving';
 import MaterialRows from '../../components/MaterialRows.vue';
 
 const flow = useReceiving();
-const { release, pending, pendingConfirmation, storageError, result: object, materials, detail, confirmingClear, unresolvedCode, remark, busy, disabled, canReceive, canClearWms, notice, notify, clear, resume, scan, openMaterials, closeMaterials, askClearWms, cancelClearWms, submit } = flow;
+const { release, pending, pendingConfirmation, storageError, application, recheck, result: object, showBoxes, materials, detail, confirmingClear, unresolvedCode, remark, busy, disabled, canReceive, canClearWms, notice, notify, clear, resume, scan, openMaterials, closeMaterials, askClearWms, cancelClearWms, submit } = flow;
 const displayedPending = computed(() => pendingConfirmation.value || pending.value);
-const direct = computed(() => !!(object.value?.task?.applicationId || pendingConfirmation.value?.input.applicationId));
+const batch = computed(() => pendingConfirmation.value?.input.batch);
+const retryHint = computed(() => {
+  const ids = pendingConfirmation.value?.input.pendingBoxDetailIds;
+  if (ids) return `本次接收 ${ids.length} 箱，重试将沿用原申请版本及全部待收箱。`;
+  if (!batch.value) return;
+  const { position, total } = batch.value;
+  return `已接收 ${position - 1}/${total} 箱。重试仅核实当前箱。` + (position < total ? '剩余箱请重新扫描。' : '');
+});
+const confirmLabel = computed(() => {
+  if (batch.value && busy.value) return `接收中（${batch.value.position}/${batch.value.total}）`;
+  if (pendingConfirmation.value) return '重试接收';
+  return application.value ? `确认接收（${application.value.pendingBoxCount} 箱）` : '确认接收';
+});
+const boxStates = { PENDING: '待接收', RECEIVED: '已接收', NOT_SHELVED: '不予上架' };
+const direct = computed(() => !!(application.value || recheck.value || object.value?.task?.applicationId || pendingConfirmation.value?.input.applicationId));
 const location = computed(() => object.value?.task?.location ?? (direct.value ? object.value?.object.location : undefined));
 const contentStateNames = { UNKNOWN: '未确认', EMPTY: '已确认空载', LOADED: '已确认非空' };
 const input = ref('');
@@ -37,7 +51,8 @@ async function handleScan(value: string) {
   const current = object.value;
   const code = value.trim();
   const inScope = current?.task?.object.containerCode === code || current?.boxes.some(box => box.boxCode === code);
-  await scan(code, inScope ? current?.task?.applicationId : undefined);
+  const sameApplication = application.value?.boxes.some(box => box.boxCode === code);
+  await scan(code, sameApplication ? application.value?.applicationId : inScope ? current?.task?.applicationId : undefined);
 }
 usePdaScanner(handleScan);
 const { reset: resetKeyboard } = useKeyboardScanner(handleScan, disabled);
@@ -56,30 +71,61 @@ onBackPress(() => release.writing.value);
     <view class="scan-top">
       <ScanInput v-model="input" placeholder="扫描箱码或载具码" :disabled="disabled" show-scan-button compact inline-errors
         @scan="handleScan" @error="notify($event, true)" />
-      <view v-if="object" class="card object-card">
+      <view v-if="application" class="card object-card">
+        <view class="card-heading"><text>接收信息</text><text class="tag">按单接收</text></view>
+        <view class="info"><text>申请单号</text><text>{{ application.applicationNo || '—' }}</text></view>
+        <view class="info"><text>扫描箱码</text><text>{{ application.scanCode }}</text></view>
+        <view class="info"><text>待接收料箱</text><text>{{ application.pendingBoxCount }} / {{ application.totalBoxCount }} 箱</text></view>
+        <view class="info"><text>待接收物料</text><text>{{ application.pendingMaterialQuantity }} / {{ application.totalMaterialQuantity }} 件</text></view>
+      </view>
+      <view v-else-if="object" class="card object-card">
         <view class="card-heading"><text>接收信息</text><text class="tag">{{ object.object.containerType === 'VEHICLE' ? '载具' : '料箱' }}</text></view>
         <view class="info"><text>{{ direct ? '申请单号' : '任务号' }}</text><text>{{ (direct ? object.task?.applicationNo : object.task?.taskNo) || '—' }}</text></view>
         <view class="info"><text>对象编号</text><text>{{ object.object.containerCode }}</text></view>
         <view class="info"><text>来源位置</text><text>{{ location ? location.locationCode + ' · ' + location.locationName : '—' }}</text></view>
-        <view v-if="object.task" class="info"><text>接收状态</text><text>{{ object.task.statusName }} · 实收 {{ object.task.receivedBoxCount }}/{{ object.task.totalBoxCount }} 箱</text></view>
+        <view v-if="batch" class="info"><text>本次进度</text><text>已接收 {{ batch.position - 1 }}/{{ batch.total }} 箱</text></view>
+        <view v-else-if="object.task" class="info"><text>接收状态</text><text>{{ object.task.statusName }} · 实收 {{ object.task.receivedBoxCount }}/{{ object.task.totalBoxCount }} 箱</text></view>
         <view class="info"><text>实际内容</text><text>{{ contentStateNames[object.object.contentState || 'UNKNOWN'] }}</text></view>
         <view class="info"><text>关联物料</text><text>{{ object.totalMaterialQuantity }} 件</text></view>
       </view>
       <view v-if="busy" class="processing" role="status">处理中…</view>
     </view>
     <view class="content">
-      <PendingSubmission v-if="displayedPending || storageError" :code="displayedPending?.input.object.containerCode" :request-id="displayedPending?.input.requestId"
-        :reason="displayedPending?.reason" :storage-error="storageError" :busy="busy" @reload="resume" />
+      <PendingSubmission v-if="storageError || (displayedPending && !busy)"
+        :code="displayedPending?.input.object.containerCode" :request-id="displayedPending?.input.requestId"
+        :hint="retryHint" :reason="displayedPending?.reason" :storage-error="storageError" :busy="busy" @reload="resume" />
+      <view v-else-if="recheck" class="card empty">接收范围已变化
+        <view class="empty-hint">{{ recheck.scanCode }} · 请重新核对待接收箱</view>
+        <button :disabled="disabled" @tap="scan(recheck.scanCode, recheck.applicationId)">重新查询</button>
+      </view>
+      <view v-else-if="application" class="card list-card">
+        <view class="card-heading"><text>申请料箱</text><text>共 {{ application.totalBoxCount }} 箱</text></view>
+        <scroll-view class="list-scroll" scroll-y :show-scrollbar="true">
+          <view class="box-rows">
+            <view v-if="!application.allowed" class="blocked">{{ application.reason || '当前申请不可接收' }}</view>
+            <button v-for="box in application.boxes" :key="box.warehouseRecordBoxId" class="box-row" :disabled="disabled" @tap="openMaterials(box.boxCode)">
+              <view class="box-body">
+                <view>{{ box.boxCode }}<text v-if="application.scanCode === box.boxCode" class="tag scanned">已扫</text></view>
+                <view class="secondary"><text :class="{ 'pending-status': box.status === 'PENDING' }">{{ boxStates[box.status] }}</text> · {{ box.materialQuantity }} 件物料</view>
+              </view>
+              <text class="box-action">查看物料 ›</text>
+            </button>
+          </view>
+        </scroll-view>
+      </view>
       <view v-else-if="!object" class="card empty">请扫描箱子或载具<view class="empty-hint">查询当前待接收范围</view>
         <button v-if="unresolvedCode" @tap="selectApplication">从清单选择申请</button>
       </view>
       <view v-else-if="!object.task" class="card empty">当前{{ object.object.containerType === 'BOX' ? '箱子' : '载具' }}无接收任务<view class="empty-hint">请核对编码或扫描其他容器</view></view>
       <view v-else class="card list-card">
-        <view class="card-heading"><text>{{ object.object.containerType === 'VEHICLE' ? '本次接收料箱' : '箱内物料' }}</text><text>{{ object.object.containerType === 'VEHICLE' ? object.boxes.length + ' 箱' : object.totalMaterialQuantity + ' 件' }}</text></view>
+        <view class="card-heading"><text>{{ showBoxes ? '本次接收料箱' : '箱内物料' }}</text><text>{{ showBoxes ? object.boxes.length + ' 箱' : object.totalMaterialQuantity + ' 件' }}</text></view>
         <scroll-view class="list-scroll" scroll-y :show-scrollbar="true">
-          <view v-if="object.object.containerType === 'VEHICLE'" class="box-rows">
+          <view v-if="showBoxes" class="box-rows">
             <button v-for="box in object.boxes" :key="box.boxCode" class="box-row" :disabled="disabled" @tap="openMaterials(box.boxCode)">
-              <view class="box-body"><view>{{ box.boxCode }}</view><view class="secondary">{{ box.materialQuantity }} 件物料</view></view>
+              <view class="box-body">
+                <view>{{ box.boxCode }}</view>
+                <view class="secondary">{{ box.materialQuantity }} 件物料</view>
+              </view>
               <text class="box-action">查看物料 ›</text>
             </button>
           </view>
@@ -89,11 +135,11 @@ onBackPress(() => release.writing.value);
       </view>
     </view>
     <view class="bottom">
-      <textarea v-if="object?.task" v-model="remark" class="remark-input" placeholder="接收备注（可选，最多500字）" :maxlength="500" :disabled="disabled" />
+      <textarea v-if="application || object?.task" v-model="remark" class="remark-input" placeholder="接收备注（可选，最多500字）" :maxlength="500" :disabled="disabled" />
       <view class="footer" :class="{ 'footer--direct': direct }">
         <button :disabled="disabled" @tap="clearPage">清空页面</button>
         <button v-if="!direct" class="danger" :disabled="!canClearWms" @tap="askClearWms">{{ pending ? '重试原清理请求' : '清空WMS历史' }}</button>
-        <button class="primary" :disabled="!canReceive" @tap="submit()">{{ pendingConfirmation ? '重试接收' : '确认接收' }}</button>
+        <button class="primary" :disabled="!canReceive" @tap="submit()">{{ confirmLabel }}</button>
       </view>
     </view>
     <view v-if="confirmingClear" class="modal-mask">
@@ -140,7 +186,9 @@ button:focus-visible { outline: 2px solid #0d9496; outline-offset: 2px; }
 .info text:first-child { color: #748d93; flex-shrink: 0; }
 .info text:last-child { min-width: 0; word-break: break-all; text-align: right; }
 .tag { font-size: 22rpx; padding: 4rpx 10rpx; border-radius: 6rpx; color: #087779; background: #e6f6f6; flex-shrink: 0; font-weight: normal; }
-.tag--bound { background: #edf2f3; color: #47686f; }
+.scanned { display: inline-block; margin-left: 10rpx; vertical-align: middle; }
+.pending-status { color: #087779; font-weight: 600; }
+.blocked { padding: 12rpx 0; font-size: 24rpx; color: #a32626; overflow-wrap: anywhere; }
 .empty { padding: 52rpx 20rpx; text-align: center; color: #748d93; font-size: 28rpx; }
 .empty-hint { margin-top: 16rpx; font-size: 24rpx; }
 .processing { font-size: 22rpx; color: #087779; padding-top: 8rpx; }

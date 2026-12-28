@@ -125,7 +125,7 @@ describe('warehouse application 2026-10-12.1', () => {
   });
   it('does not clear on a success-shaped receipt for another request', async () => {
     const flow = await ready(); vi.spyOn(api, 'submit').mockResolvedValue(receipt('47ab7945-b324-4ed4-a10a-af734b83de07'));
-    await flow.submit(); expect(flow.object.value).not.toBeNull(); expect(flow.notice.value?.error).toBe(true);
+    await flow.submit(); expect(flow.pending.value).not.toBeNull(); expect(flow.notice.value?.error).toBe(true);
   });
   it.each([false, true])('completes an application when the receipt reports wmsPendingCreated=%s', async wmsPendingCreated => {
     const flow = await ready();
@@ -133,15 +133,16 @@ describe('warehouse application 2026-10-12.1', () => {
     await flow.submit();
     expect(flow.pending.value).toBeNull();
     expect(flow.object.value).toBeNull();
-    expect(flow.notice.value).toEqual({ text: '缴库申请成功，缴库单号：SAP-1', error: false });
+    expect(flow.notice.value).toEqual({ text: '缴库申请成功，申请单号：APPLY-1，缴库单号：SAP-1', error: false });
     expect(submit).toHaveBeenCalledOnce();
   });
-  it('preserves the original request and input for manual replay after an uncertain application response', async () => {
+  it('preserves the original request and input for read-only verification after an uncertain application response', async () => {
     const value = object(); value.boxes[0].materials[0].materialName = '板件'; value.boxes[0].materials[0].unit = '件';
     vi.spyOn(api, 'getObject').mockResolvedValue(value); const flow = useWarehouseApplication(); await flow.scan('BOX-1');
     const submit = vi.spyOn(api, 'submit').mockRejectedValue(new ApiRequestError('申请结果未知', 503));
     await flow.submit(); await flow.submit(); expect(submit.mock.calls[0][2]).toMatch(/^[0-9a-f-]{36}$/i);
-    expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0]);
+    expect(submit).toHaveBeenCalledOnce();
+    expect(flow.pending.value?.input).toEqual({ requestId: submit.mock.calls[0][2], object: submit.mock.calls[0][0], version: 7 });
   });
   it('accepts quantity summaries and optional batch without inventing an actual panel code', async () => {
     const value = object(); value.boxes[0].materials = [{ lineType: 'QUANTITY', materialCode: 'MAT-2', orderNo: 'SO-2', quantity: 5 }];
@@ -182,11 +183,16 @@ describe('warehouse application 2026-10-12.1', () => {
     expect(submit).toHaveBeenCalledWith({ containerType: 'VEHICLE', containerCode: 'CAR-1' }, 7, expect.any(String)); expect(flow.object.value).toBeNull();
   });
   it.each([new Error('网络异常'), new ApiRequestError('结果未知', 503), new ApiRequestError('请求超时', 408)])(
-    'replays only the unchanged request manually after %s', async error => {
-      const flow = await ready(); const submit = vi.spyOn(api, 'submit').mockRejectedValueOnce(error)
-        .mockImplementationOnce(async (_target, _version, id) => receipt(id!));
-      await flow.submit(); expect(submit).toHaveBeenCalledOnce(); expect(flow.object.value?.object.version).toBe(7);
-      await flow.submit(); expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0]); expect(flow.object.value).toBeNull();
+    'only verifies the original request after %s', async error => {
+      const flow = await ready();
+      const submit = vi.spyOn(api, 'submit').mockRejectedValueOnce(error);
+      await flow.submit();
+      expect(flow.pending.value?.input).toMatchObject({ version: 7 });
+      const verify = vi.spyOn(api, 'verify').mockImplementation(async id => ({ kind: 'SUCCEEDED', receipt: receipt(id) }));
+      await flow.verify();
+      expect(verify).toHaveBeenCalledWith(submit.mock.calls[0][2]);
+      expect(submit).toHaveBeenCalledOnce();
+      expect(flow.pending.value).toBeNull();
     }
   );
   it('requires a fresh eligible snapshot before reapplying for a box explicitly refused by SAP', async () => {
@@ -210,33 +216,24 @@ describe('warehouse application 2026-10-12.1', () => {
     expect(send.mock.calls[1][2]).not.toBe(send.mock.calls[0][2]);
   });
   it.each([
-    ['BOX', { wmsPendingCreated: false, sapDocumentNos: ['SAP-1', 'SAP-2'] }, '缴库申请成功，缴库单号：SAP-1、SAP-2'],
-    ['VEHICLE', { wmsPendingCreated: false, sapDocumentNos: [] }, '缴库申请成功'],
-    ['BOX', null, '缴库申请成功'],
-    ['VEHICLE', undefined, '缴库申请成功']
-  ] as const)('clears pending on the backend success envelope for %s (%j)', async (type, data, message) => {
+    ['BOX', { wmsPendingCreated: false, sapDocumentNos: ['SAP-1', 'SAP-2'] }],
+    ['VEHICLE', { wmsPendingCreated: false, sapDocumentNos: [] }],
+    ['BOX', null],
+    ['VEHICLE', undefined]
+  ] as const)('keeps an incomplete success envelope for %s (%j) pending across re-entry', async (type, data) => {
     const flow = await ready(object(type));
-    const requests: unknown[] = [];
-    vi.stubGlobal('uni', { ...uni, request(options: UniNamespace.RequestOptions) {
-      requests.push(options.data);
-      options.success?.({ statusCode: requests.length === 1 ? 503 : 200, header: {}, cookies: [],
-        data: requests.length === 1 ? { code: 500, message: '结果待核实' } : { code: 0, message: 'ok', data } });
-    } });
+    const request = vi.fn((options: UniNamespace.RequestOptions) => {
+      options.success?.({ statusCode: 200, header: {}, cookies: [], data: { code: 0, message: 'ok', data } });
+    });
+    vi.stubGlobal('uni', { ...uni, request });
     await flow.submit();
-    expect(flow.pending.value).not.toBeNull();
-    expect(flow.completedVehicle.value).toBeNull();
     const reopened = useWarehouseApplication();
-    await reopened.submit();
-    expect(requests).toHaveLength(2);
-    expect(requests[1]).toEqual(requests[0]);
-    if (type === 'VEHICLE') expect(reopened.completedVehicle.value).toEqual({ code: 'CAR-1', sapNos: [] });
-    else {
-      expect(reopened.notice.value).toEqual({ text: message, error: false });
-      expect(reopened.completedVehicle.value).toBeNull();
-    }
-    expect(reopened.pending.value).toBeNull();
-    expect(useWarehouseApplication().pending.value).toBeNull();
+    expect(reopened.pending.value?.input).toEqual(flow.pending.value?.input);
+    expect(reopened.pending.value?.boxCodes).toEqual(['BOX-1']);
+    expect(reopened.completedVehicle.value).toBeNull();
     expect(reopened.canSubmit.value).toBe(false);
+    await reopened.submit();
+    expect(request).toHaveBeenCalledOnce();
   });
   it('scans and submits another eligible box while retaining each uncertain SAP request across re-entry', async () => {
     const first = object();
@@ -274,13 +271,21 @@ describe('warehouse application 2026-10-12.1', () => {
     } finally { page.unmount(); }
 
     const reopened = useWarehouseApplication();
-    await reopened.scan('BOX-2'); await reopened.submit();
-    expect(send.mock.calls[2]).toEqual(send.mock.calls[1]);
+    const verify = vi.spyOn(api, 'verify').mockResolvedValueOnce({ kind: 'SAP_REJECTED', reason: '订单未通过' })
+      .mockResolvedValue({ kind: 'VERIFY' });
+    await reopened.scan('BOX-2');
+    expect(verify).toHaveBeenCalledWith(send.mock.calls[1][2]);
+    expect(reopened.object.value?.object.containerCode).toBe('BOX-2');
+    await reopened.scan('BOX-1');
+    expect(reopened.boxes.value.map(row => row.scanCode)).toEqual(['BOX-2']);
+    expect(reopened.notice.value?.text).toContain('待核实');
+    reopened.clear();
     first.eligibility = { allowed: false, reason: '领料金额比例不足' };
     await reopened.scan('BOX-1'); await reopened.submit();
-    expect(send).toHaveBeenCalledTimes(3);
+    expect(verify).toHaveBeenLastCalledWith(send.mock.calls[0][2]);
+    expect(send).toHaveBeenCalledTimes(2);
     expect(reopened.pending.value?.input.requestId).toBe(send.mock.calls[0][2]);
-    expect(reopened.notice.value?.text).toBe('领料金额比例不足');
+    expect(reopened.pending.value?.reason).toContain('领料金额比例不足');
     expect(reopened.disabled.value).toBe(false);
   });
 
@@ -292,7 +297,7 @@ describe('warehouse application 2026-10-12.1', () => {
     await flow.submit();
     const [key] = set.mock.calls[0];
     const original = flow.pending.value!;
-    uni.setStorageSync(key, original);
+    uni.setStorageSync(key, { input: original.input, reason: original.reason });
     const page = useWarehouseApplication();
     const second = object();
     second.scanCode = second.object.containerCode = second.boxes[0].boxCode = 'BOX-2';
@@ -304,9 +309,11 @@ describe('warehouse application 2026-10-12.1', () => {
     expect(page.notice.value?.text).toContain('缴库申请成功');
     expect(page.pending.value).toBeNull();
     await page.scan('BOX-1');
-    expect(page.pending.value).toEqual(original);
-    await page.submit();
-    expect(send.mock.calls[2]).toEqual(send.mock.calls[0]);
+    expect(page.pending.value?.input).toEqual(original.input);
+    const verify = vi.spyOn(api, 'verify').mockResolvedValue({ kind: 'VERIFY' });
+    await page.verify();
+    expect(verify).toHaveBeenCalledWith(original.input.requestId);
+    expect(send).toHaveBeenCalledTimes(2);
   });
   it('shows processing without a pending warning until the result is unknown', async () => {
     vi.spyOn(api, 'getObject').mockResolvedValue(object());

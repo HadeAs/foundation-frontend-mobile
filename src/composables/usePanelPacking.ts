@@ -1,5 +1,7 @@
 import { computed, ref, shallowRef } from 'vue';
 import { panelPackingApi, type BoxBindings, type Panel, type BoxBindingConfirmation, type BoxBindOptions, type BoxReceipt } from '../services/panelPacking';
+import { usePanelTransfer } from './usePanelTransfer';
+import { invalidateVehicleLoadSummaries } from './useVehicleLoadSummary';
 import { ApiRequestError, requestId } from '../services/nariRequest';
 
 const text = (value: unknown, max = 128): value is string => typeof value === 'string' && !!value.trim() && value.length <= max;
@@ -19,9 +21,10 @@ export function validBox(value: BoxBindings, code: string, forWarehouse = false)
 }
 export function ensurePanel(panel: Panel) {
   if (!panel || !text(panel.panelCode) || !text(panel.materialCode) || !text(panel.orderNo) ||
-    !optionalText(panel.materialName) || !optionalText(panel.materialBatch)) throw new Error('板件信息不完整，请联系管理员');
-  if (!panel.eligibility?.allowed) throw new Error(panel.eligibility?.reason || '当前板件不可绑定');
-  if (panel.currentBoxCode) throw new Error(`板件已绑定至箱 ${panel.currentBoxCode}`);
+    !optionalText(panel.materialName) || !optionalText(panel.materialBatch) || !optionalText(panel.currentBoxCode) ||
+    typeof panel.eligibility?.allowed !== 'boolean') throw new Error('板件信息不完整，请联系管理员');
+  // A different current box may itself be the reason ordinary binding is denied.
+  if (!panel.currentBoxCode && !panel.eligibility.allowed) throw new Error(panel.eligibility.reason || '当前板件不可绑定');
 }
 export function validReceipt(value: BoxReceipt, code: string, version: number, id?: string) {
   return value && !('resultType' in value) && (id === undefined || value.requestId === id) &&
@@ -35,10 +38,11 @@ export function usePanelPacking() {
   const review = shallowRef<BoxBindings | null>(null);
   const pending = ref<Panel[]>([]);
   const mixed = shallowRef<{ confirmation: BoxBindingConfirmation; input: BindInput } | null>(null);
+  const transfer = usePanelTransfer();
   const busy = ref(false);
   const notice = ref<{ text: string; error: boolean } | null>(null);
-  const disabled = computed(() => busy.value || !!review.value || !!mixed.value);
-  const canStage = computed(() => !!box.value?.eligibility.allowed && !box.value.bindings.some((item) => item.bindingMode === 'BY_ORDER'));
+  const disabled = computed(() => busy.value || !!review.value || !!mixed.value || !!transfer.preview.value);
+  const canStage = computed(() => !transfer.needsRefresh.value && !!box.value?.eligibility.allowed && !box.value.bindings.some((item) => item.bindingMode === 'BY_ORDER'));
   const canJoint = computed(() => canStage.value && pending.value.length > 0 && !disabled.value);
   const canSubmit = computed(() => canJoint.value && pending.value.length <= 1000);
   let generation = 0;
@@ -52,12 +56,16 @@ export function usePanelPacking() {
     review.value = null;
     pending.value = [];
     mixed.value = null;
+    transfer.reset();
     attempt = null;
     notice.value = null;
     busy.value = false;
   }
   function pause() { active = false; }
-  function resume() { active = true; }
+  function resume() {
+    active = true;
+    if (!transfer.checkScope()) { clear(); notify('登录信息已变化，请重新扫描箱子', true); }
+  }
   function dispose() { active = false; clear(); }
   async function run(action: (current: () => boolean) => Promise<void>) {
     if (busy.value || !active) return;
@@ -91,14 +99,17 @@ export function usePanelPacking() {
         if (result.bindings.length) review.value = result;
         else box.value = result;
       } else {
+        if (transfer.needsRefresh.value) throw new Error('请先重查目标箱并核对原箱');
         if (!canStage.value) throw new Error(box.value.eligibility.reason || '当前箱使用数量绑箱，请先一键解绑后再扫码绑箱');
-        if (knownCodes().has(code)) throw new Error('该板件已在列表中，请勿重复扫描');
+        if (box.value.bindings.some(item => item.panelCode === code)) throw new Error('该板件已在当前箱');
+        if (pending.value.some(item => item.panelCode === code)) throw new Error('该板件已扫描，请勿重复扫描');
         if (pending.value.length >= 1000) throw new Error('本次待绑定已达 1000 条接口上限，请先确认装箱');
         const panel = await panelPackingApi.getPanel(code);
         if (!current()) return;
         if (panel?.panelCode !== code) throw new Error('板件信息与扫描编码不一致，请重新扫描');
-        if (knownCodes().has(panel.panelCode)) throw new Error('该板件已在列表中，请勿重复扫描');
+        if (panel.currentBoxCode === box.value.box.containerCode) throw new Error('该板件已在当前箱');
         ensurePanel(panel);
+        transfer.reset();
         pending.value.push(panel);
       }
     });
@@ -144,18 +155,23 @@ export function usePanelPacking() {
       const codes = knownCodes();
       const additions: Panel[] = [];
       for (const panel of result.candidates) {
-        if (codes.has(panel.panelCode)) continue;
+        if (panel && (codes.has(panel.panelCode) || panel.currentBoxCode === selected.box.containerCode)) continue;
         ensurePanel(panel);
         codes.add(panel.panelCode);
         additions.push(panel);
       }
       if (pending.value.length + additions.length > 1000) throw new Error('拼板加入后超过 1000 条接口上限，本次未加入任何板件');
+      if (additions.length) transfer.reset();
       pending.value.push(...additions);
       notify(additions.length ? `已加入 ${additions.length} 个拼板板件` : '没有新的可加入板件');
     });
   }
   function remove(panelCode: string) {
-    if (active && !disabled.value) pending.value = pending.value.filter((item) => item.panelCode !== panelCode);
+    if (!active || disabled.value) return;
+    const index = pending.value.findIndex(item => item.panelCode === panelCode);
+    if (index < 0) return;
+    if (!transfer.needsRefresh.value) transfer.reset();
+    pending.value.splice(index, 1);
   }
   function cancelMixed() { if (active && !busy.value) { mixed.value = null; attempt = null; } }
   async function send(input: BindInput) {
@@ -186,8 +202,51 @@ export function usePanelPacking() {
       notify('装箱成功');
     });
   }
+  async function refreshTarget() {
+    if (disabled.value || !transfer.needsRefresh.value || !box.value) return;
+    const code = box.value.box.containerCode;
+    await run(async current => {
+      const result = await panelPackingApi.getBox(code);
+      if (!current()) return;
+      if (!validBox(result, code)) throw new Error('目标箱信息不完整，请重新核对');
+      if (!result.eligibility.allowed) throw new Error(result.eligibility.reason);
+      if (result.bindings.some(item => item.bindingMode === 'BY_ORDER')) throw new Error('目标箱已按数量绑箱，请清空后重新扫描');
+      const bound = new Set(result.bindings.map(item => item.panelCode));
+      const remaining = pending.value.filter(item => !bound.has(item.panelCode));
+      const removed = pending.value.length - remaining.length;
+      pending.value = remaining;
+      box.value = result;
+      transfer.reset();
+      notify((removed ? `已移除 ${removed} 件已在当前箱的板件，` : '目标箱已刷新，') + '请核对原箱，归属变化的板件请移除重扫');
+    });
+  }
+  function cancelTransfer() {
+    if (active && !busy.value && !transfer.uncertain.value) transfer.reset();
+  }
+  async function sendTransfer(confirm: boolean) {
+    if (!active || busy.value || !box.value || confirm !== !!transfer.preview.value) return;
+    const target = box.value.box;
+    await run(async current => {
+      const receipt = await transfer.send(target, pending.value, confirm, current);
+      if (!current() || !receipt) return;
+      pending.value = [];
+      box.value = null;
+      invalidateVehicleLoadSummaries();
+      let latest;
+      try { latest = await panelPackingApi.getBox(receipt.boxCode); }
+      catch { /* The completed transfer must never be retried because the read failed. */ }
+      if (!current()) return;
+      clear();
+      const updated = latest && validBox(latest, receipt.boxCode) && latest.box.version >= receipt.version ? latest : null;
+      notify(updated ? `转箱成功，本次写入 ${receipt.affectedCount} 件，目标箱共 ${updated.totalQuantity} 件` : '转箱成功，目标箱刷新失败，请重新扫描核实');
+    });
+  }
   async function submit() {
     if (!canSubmit.value || !box.value || !active) return;
+    if (pending.value.some(item => item.currentBoxCode)) {
+      attempt = null;
+      return sendTransfer(false);
+    }
     const data = { boxCode: box.value.box.containerCode, version: box.value.box.version, panelCodes: pending.value.map((item) => item.panelCode) };
     const same = attempt && attempt.options.confirmMixed !== true && attempt.boxCode === data.boxCode && attempt.version === data.version &&
       JSON.stringify(attempt.panelCodes) === JSON.stringify(data.panelCodes);
@@ -200,5 +259,7 @@ export function usePanelPacking() {
     await send(same ? attempt! : { ...input, options: { requestId: requestId(), confirmMixed: true, confirmationToken: confirmation.confirmationToken } });
   }
   return { box, review, pending, mixed, busy, disabled, notice, canStage, canJoint, canSubmit, notify, clear, pause, resume, dispose,
+    transferPreview: transfer.preview, transferUncertain: transfer.uncertain, needsRefresh: transfer.needsRefresh,
+    cancelTransfer, confirmTransfer: () => sendTransfer(true), refreshTarget,
     scan, keepBindings, unbindAll, getJoint, remove, submit, cancelMixed, continueMixed };
 }

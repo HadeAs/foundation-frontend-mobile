@@ -1,3 +1,4 @@
+import { checkBoxStatistics, summarizePendingLoad } from '../services/pendingLoad';
 import { useVehicleLoadSummary } from './useVehicleLoadSummary';
 import { computed, ref, shallowRef } from 'vue';
 import { boxVehicleBindingApi as api, type DirectVehicleBindings, type DirectBoxCandidate, type DirectBindingReceipt,
@@ -21,6 +22,7 @@ export function useBoxVehicleBinding() {
   const review = shallowRef<DirectVehicleBindings | null>(null);
   const rebind = shallowRef<DirectBoxCandidate | null>(null);
   const pending = ref<DirectBoxCandidate[]>([]);
+  const pendingSummary = computed(() => summarizePendingLoad(pending.value.map(item => item.box)));
   const busy = ref(false);
   const notice = ref<{ text: string; error: boolean } | null>(null);
   const disabled = computed(() => busy.value || !!review.value || !!rebind.value);
@@ -77,6 +79,7 @@ export function useBoxVehicleBinding() {
           if (!validText(result.eligibility.reason, 500)) throw new Error('料箱不可绑定原因不完整，请重新扫描');
           throw new Error(result.eligibility.reason);
         }
+        checkBoxStatistics(result.box);
         if (result.currentBinding === null && result.currentVehicle === null && !result.requiresRebindConfirmation) {
           pending.value.push(result);
         } else if (result.currentBinding && result.currentVehicle && result.requiresRebindConfirmation &&
@@ -150,6 +153,6 @@ export function useBoxVehicleBinding() {
       notify('料箱绑车成功');
     });
   }
-  return { summary, vehicle, review, rebind, pending, busy, disabled, notice, canSubmit, notify, clear, pause, resume, dispose,
+  return { summary, vehicle, review, rebind, pending, pendingSummary, busy, disabled, notice, canSubmit, notify, clear, pause, resume, dispose,
     scan, keepBindings, chooseRebind, remove, unbindAll, submit };
 }

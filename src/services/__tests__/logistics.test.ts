@@ -44,6 +44,23 @@ describe('logistics creation', () => {
     }
     get.mockClear(); await flow.scan('X'.repeat(129)); expect(get).not.toHaveBeenCalled();
   });
+  it.each(['KW-LOG-EMPTY', 'KW-LOG-NORMAL'])('uses the refreshed vehicle and snapshot for %s through the request adapter', async site => {
+    const flow = useLogisticsCreation();
+    const transport = vi.spyOn(mock, 'resolveMockRequest');
+    await finish(flow.scan(site));
+    if (!flow.vehicle.value) await flow.submit(flow.visible.value[0]);
+    await finish(flow.scan('CAR-LOG-SINGLE'));
+    if (flow.replacement.value) flow.confirmReplacement();
+    expect(transport.mock.calls.map(([call]) => call.data)).toEqual([{ scanCode: site }, { scanCode: site, vehicleCode: 'CAR-LOG-SINGLE' }]);
+    const snapshot = flow.options.value?.bindingSnapshot;
+    expect(snapshot).toHaveLength(64);
+    await finish(flow.submit(flow.visible.value[0]));
+    expect(transport.mock.lastCall?.[0].data).toMatchObject({ originLocationCode: site, bindingSnapshot: snapshot,
+      object: { containerType: 'VEHICLE', containerCode: 'CAR-LOG-SINGLE' } });
+    expect(flow.notice.value?.text).toBe('运输任务已创建');
+    expect(flow.site.value).toBe('');
+  });
+
   it('does not auto-submit a single recommendation and lets the user search all 225 destinations', async () => {
     const flow = useLogisticsCreation();
     const transport = vi.spyOn(mock, 'resolveMockRequest');
@@ -57,12 +74,12 @@ describe('logistics creation', () => {
     expect(flow.candidates.value).toHaveLength(225);
     expect(flow.expandedFloor.value).toBe('F1');
     flow.filter('缓存区');
-    expect(flow.visible.value.every(t => t.areaName === '缓存区')).toBe(true);
+    expect(flow.visible.value.every(t => t.storageName === '缓存区')).toBe(true);
     expect(flow.floors.value.map(floor => floor.code)).toEqual(['F1', 'F2']);
     expect(flow.expandedFloor.value).toBe('F1');
     flow.toggleFloor('F2');
     expect(flow.expandedFloor.value).toBe('F2');
-    await flow.submit(flow.floors.value[0].items[0]);
+    await flow.submit(flow.floors.value[0].storages[0].items[0]);
     expect(transport).toHaveBeenCalledTimes(2);
     flow.filter('无匹配地标');
     expect(flow.expandedFloor.value).toBeNull();
@@ -156,7 +173,7 @@ describe('logistics creation', () => {
   });
   it('cascades by codes, clears descendants, cancels without committing, and confirms only complete paths', async () => {
     const options = await finish(api.getOptions('KW-LOG-NORMAL'));
-    const wrapper = mount(LocationCascade, { props: { locations: options.destinations.map((item) => item.location) }, global: { stubs: {
+    const wrapper = mount(LocationCascade, { props: { byStorage: true, locations: options.destinations.map((item) => item.location) }, global: { stubs: {
       picker: { name: 'TestPicker', props: ['range', 'value', 'disabled'], template: '<div><slot /></div>' }
     } } });
     const pickers = wrapper.findAllComponents({ name: 'TestPicker' });
@@ -171,7 +188,7 @@ describe('logistics creation', () => {
     expect(wrapper.find('button.primary').attributes('disabled')).toBeDefined();
     await wrapper.find('button').trigger('tap'); expect(wrapper.emitted('cancel')).toHaveLength(1); expect(wrapper.emitted('confirm')).toBeUndefined();
     await change(1, 1); await change(2, 1); await wrapper.find('button.primary').trigger('tap');
-    expect(wrapper.emitted('confirm')?.[0]?.[0]).toMatchObject({ floorCode: 'F2', areaCode: 'A1', locationCode: 'DEST-005' });
+    expect(wrapper.emitted('confirm')?.[0]?.[0]).toMatchObject({ floorCode: 'F2', storageCode: 'S1', locationCode: 'DEST-005' });
     wrapper.unmount();
   });
 });

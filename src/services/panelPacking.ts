@@ -58,6 +58,33 @@ export interface BoxBindingConfirmation {
 export interface BoxBindOptions { requestId?: string; confirmMixed?: boolean; confirmationToken?: string }
 export type BoxBindingResult = BoxReceipt | BoxBindingConfirmation;
 
+export interface PanelTransferItem { panelCode: string; fromBoxCode?: string }
+export interface PanelTransferDraft {
+  requestId: string;
+  boxCode: string;
+  version: number;
+  items: PanelTransferItem[];
+}
+export interface PanelTransferConfirmation extends PanelTransferDraft {
+  confirmTransfer: true;
+  confirmMixed: boolean;
+  confirmationToken: string;
+}
+export interface PanelTransferPreview extends PanelTransferDraft {
+  resultType: 'CONFIRMATION_REQUIRED';
+  mixed: boolean;
+  message: string;
+  confirmationToken: string;
+}
+export interface PanelTransferReceipt {
+  resultType: 'SUCCESS';
+  requestId: string;
+  boxCode: string;
+  version: number;
+  affectedCount: number;
+  materialQuantity: number;
+}
+
 export const panelPackingApi = {
   getBox: (boxCode: string) => request<BoxBindings>('/boxes/bindings', 'GET', { boxCode }),
   getPanel: (panelCode: string) => request<Panel>('/panels', 'GET', { panelCode }),
@@ -65,6 +92,8 @@ export const panelPackingApi = {
     request<BoxBindingResult>('/boxes/bindings/bind-by-order', 'POST', { requestId: requestId(), boxCode, version, orderNo, quantity, panelCode, ...options }),
   getJoint: (pendingPanelCodes: string[]) =>
     request<{ candidates: Panel[] }>('/panels/joint-candidates/query', 'POST', { pendingPanelCodes }),
+  transfer: (input: PanelTransferDraft | PanelTransferConfirmation) =>
+    request<PanelTransferPreview | PanelTransferReceipt>('/boxes/bindings/transfer-by-codes', 'POST', { ...input }, { requireHttp200: true }),
   unbindAll: (boxCode: string, version: number, id = requestId()) =>
     request<BoxReceipt>('/boxes/bindings/unbind-all', 'POST', { requestId: id, boxCode, version }),
   unbindSelected: (boxCode: string, version: number, items: Pick<Binding, 'id' | 'version'>[], id = requestId()) =>

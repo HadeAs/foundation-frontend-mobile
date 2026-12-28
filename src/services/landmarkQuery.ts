@@ -2,7 +2,7 @@ import { request } from './nariRequest';
 import type { OperationReceipt } from './locationBinding';
 
 export type LandmarkScope = 'ALL' | 'STANDARD';
-export type LandmarkStatus = 'FREE' | 'OCCUPIED' | 'RESERVED' | 'UNKNOWN';
+export type LandmarkStatus = 'FREE' | 'OCCUPIED';
 
 export interface Landmark {
   locationId: string;
@@ -20,6 +20,11 @@ export interface LandmarkUnbindRequest {
   requestId: string;
   locationCode: string;
   bindingVersion: string;
+}
+
+// 只将明确空闲的地标标绿。保留原始状态供解绑校验，不能根据卡片颜色授权。
+export function landmarkDisplayStatus(row: Landmark): LandmarkStatus {
+  return row.status === 'FREE' && row.free === true && !row.containerCode && !row.bindingVersion ? 'FREE' : 'OCCUPIED';
 }
 
 // 传感器有物也会显示占用。仅允许按列表返回的直接绑定版本释放。
@@ -84,9 +89,7 @@ export async function readLandmarks(scope: LandmarkScope, floor: number, current
     }
     ids.add(row.locationId);
   }
-  return rows.filter(row => row.enabled !== false).map(row =>
-    (row.status === 'FREE') !== (row.free === true) ? { ...row, status: 'UNKNOWN' as const } : row);
-
+  return rows.filter(row => row.enabled !== false);
 }
 
 // The floor-wide query owns the card data. Area-filtered queries only identify group membership.

@@ -1,6 +1,5 @@
-import type { ContainerCandidate, LocationContainer, LocationSummary } from './locationBinding';
-import type { CreateLogisticsRequest, LocationCandidate, SiteLogisticsOptions, TaskCreationResponse } from './logistics';
-import type { Eligibility } from './panelPacking';
+import type { LocationContainer, LocationSummary } from './locationBinding';
+import type { CreateLogisticsRequest, DestinationLocation, LocationCandidate, LogisticsOptions, SiteLogisticsOptions, TaskCreationResponse } from './logistics';
 
 export const validCode = (v: unknown): v is string => typeof v === 'string' && !!v.trim() && v.length <= 128;
 const validReason = (v: unknown): v is string => typeof v === 'string' && !!v.trim() && v.length <= 500;
@@ -19,47 +18,71 @@ function validVehicle(value: LocationContainer | undefined) {
     (value.location === undefined || validLocation(value.location));
 }
 
-function validEligibility(value: Eligibility) {
-  return typeof value?.allowed === 'boolean' && (value.allowed && value.reason === undefined || validReason(value.reason));
-}
+type RouteOptions = Omit<SiteLogisticsOptions, 'returnLineSideEligibility'>;
 
-export function checkVehicle(data: ContainerCandidate, code: string) {
-  if (data?.container?.containerType === 'BOX') throw new Error('暂不支持料箱运输，请扫描料车');
-  if (!validVehicle(data?.container) || data.container.containerCode !== code || !validEligibility(data.eligibility))
-    throw new Error('料车信息不完整或与扫码不符，请重新扫描');
-  if (!data.container.location && !data.eligibility.allowed) throw new Error(data.eligibility.reason);
-}
-
-export function checkOptions(result: SiteLogisticsOptions, code: string) {
-  if (result?.object?.containerCode === code) throw new Error('请先扫描起始库位，不能先扫料车或料箱');
+// The returned vehicle may still occupy a different site until task creation commits.
+export function checkOptions(result: RouteOptions, code: string, vehicleCode?: string, fromApplication = false) {
   if (result?.object?.containerType === 'BOX') throw new Error('起始库位已绑定料箱，请扫描其他库位');
-  if (!result || (result.object != null && !validVehicle(result.object)) ||
-    !validLocation(result.origin) || !['STANDARD', 'HIKVISION'].includes(result.vendor) ||
-    result.taskType !== 'GENERAL' || !Array.isArray(result.destinations) || !validEligibility(result.eligibility))
+  if (!fromApplication && result?.object?.containerCode === code) throw new Error('请先扫描起始库位，不能先扫料车或料箱');
+  if (!result || !validLocation(result.origin) || !['STANDARD', 'HIKVISION'].includes(result.vendor) ||
+      result.taskType !== 'GENERAL' || !Array.isArray(result.destinations) || typeof result.requiresVehicleScan !== 'boolean' ||
+      typeof result.eligibility?.allowed !== 'boolean' ||
+      (result.eligibility.reason !== undefined && !validReason(result.eligibility.reason)) ||
+      (!result.eligibility.allowed && !result.requiresVehicleScan && !result.eligibility.reason))
     throw new Error('物流任务信息不完整，请重新扫描起始库位');
-  if (result.origin.locationCode !== code || (result.object?.location && result.object.location.locationCode !== code))
+  const { object, origin, bindingSnapshot } = result;
+  if (fromApplication) {
+    if (object?.containerCode !== code || origin.locationCode === code)
+      throw new Error('返回的料车与本次缴库申请不一致，请核实后重新扫描');
+  } else if (origin.locationCode !== code) {
     throw new Error('起始库位与扫码信息不一致，请重新扫描起始库位');
-  if (!result.eligibility.allowed) return;
+  }
+  if (result.requiresVehicleScan) {
+    if (object != null || vehicleCode || fromApplication)
+      throw new Error('待补扫状态与起始库位或料车不一致，请重新扫描');
+  } else if (!object || !validVehicle(object) || (vehicleCode && object.containerCode !== vehicleCode) ||
+      (!vehicleCode && object.location && object.location.locationCode !== origin.locationCode)) {
+    throw new Error('料车信息不完整或与扫码不符，请重新扫描');
+  }
+  if ((vehicleCode || bindingSnapshot !== undefined) &&
+      (typeof bindingSnapshot !== 'string' || bindingSnapshot.length !== 64 || !bindingSnapshot.trim()))
+    throw new Error('车位关系快照缺失或无效，请重新扫描料车');
+  if (!result.eligibility.allowed && !result.requiresVehicleScan) return;
+  checkDestinations(result.destinations, origin.locationCode);
+  const recommended = result.recommendedDestination;
+  if (recommended !== undefined && !result.destinations.some(({ location }) => sameDestination(location, recommended)))
+    throw new Error('推荐目标不在完整候选范围内，请重新扫描');
+}
+
+export function sameDestination(left: DestinationLocation, right: LocationCandidate) {
+  return validLocation(right) && left.locationCode === right.locationCode && left.locationName === right.locationName &&
+    left.floorCode === right.floorCode && left.floorName === right.floorName &&
+    left.storageCode === right.storageCode && left.storageName === right.storageName &&
+    left.areaCode === right.areaCode && left.areaName === right.areaName;
+}
+
+export function checkDestinations(items: LogisticsOptions['destinations'], originCode?: string) {
   const floors = new Map<string, string>();
+  const storages = new Map<string, string>();
   const areas = new Map<string, string>();
   const codes = new Set<string>();
-  for (const item of result.destinations) {
+  for (const item of items) {
     const location = item?.location;
-    if (!validLocation(location) || ![location.floorCode, location.floorName, location.areaCode, location.areaName].every(validCode) ||
-      typeof item.recommended !== 'boolean' || codes.has(location.locationCode) || location.locationCode === result.origin.locationCode)
+    if (!validLocation(location) || ![location.floorCode, location.floorName, location.storageCode, location.storageName,
+      location.areaCode, location.areaName].every(validCode) || typeof item.recommended !== 'boolean' ||
+      codes.has(location.locationCode) || location.locationCode === originCode)
       throw new Error('目标地标层级或候选信息不完整，请重新扫描');
+    const storageKey = JSON.stringify([location.floorCode, location.storageCode]);
     const areaKey = JSON.stringify([location.floorCode, location.areaCode]);
     if (floors.has(location.floorCode) && floors.get(location.floorCode) !== location.floorName ||
-      areas.has(areaKey) && areas.get(areaKey) !== location.areaName) throw new Error('目标地标层级信息不一致，请重新扫描');
+      areas.has(areaKey) && areas.get(areaKey) !== location.areaName ||
+      storages.has(storageKey) && storages.get(storageKey) !== location.storageName)
+      throw new Error('目标地标层级信息不一致，请重新扫描');
     floors.set(location.floorCode, location.floorName);
     areas.set(areaKey, location.areaName);
+    storages.set(storageKey, location.storageName);
     codes.add(location.locationCode);
   }
-  const recommended = result.recommendedDestination;
-  if (recommended !== undefined && (!validLocation(recommended) || !result.destinations.some(({ location }) =>
-    ['locationCode', 'locationName', 'floorCode', 'floorName', 'areaCode', 'areaName'].every(key =>
-      location[key as keyof LocationCandidate] === recommended[key as keyof LocationCandidate]))))
-    throw new Error('推荐目标不在完整候选范围内，请重新扫描');
 }
 
 export function checkTaskReceipt(result: TaskCreationResponse, input: CreateLogisticsRequest) {

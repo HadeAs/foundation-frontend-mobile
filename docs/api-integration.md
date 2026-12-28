@@ -2,6 +2,63 @@
 
 最后更新于 2026-12-28。
 
+## 2026-12-28 缴库接收按申请整单确认
+
+依据 [OpenAPI 2.0.1](nari-logistics.openapi.json) 的 `2026-12-28.pdapair.1` 版，路径相对 `/api/v1/business/nari-logistics`。PDA 与后端联调待验证。
+
+1. 扫码先查 `GET /receiving/application-scan`，传 `scanCode`。多单时从缴库待接收选择，带原扫码及文本 `applicationId` 重查。仅 HTTP 404 继续查 `GET /receiving/tasks`，保留原车及历史任务入口。旧接口返回可接收的申请箱时不走单箱写入。
+2. 单箱及多箱均展示固定快照 `boxes`。已接收和不予上架的箱也可查看快照中的 `materials`。核对箱码、明细 ID、物料、汇总和申请版本。`pendingBoxDetailIds` 必须与所有 `PENDING` 箱的 `warehouseRecordBoxId` 一一对应。实扫箱待收且 `allowed=true` 才允许确认。此流程不再查询不予上架选项、原车或各箱实时明细。
+3. 人工确认后只调用一次 `POST /receiving/confirm-application`，传新 `requestId`、`scanCode`、`applicationId`、申请 `version` 和原序完整的文本 `pendingBoxDetailIds`。可选 `remark` 去除首尾空白后最多 500 字。校验回执的请求号、申请 ID、实扫箱、递增版本、处理时间及 `affectedCount=pendingBoxCount`。
+4. 整单提交返回 404 或 409 后废弃旧请求，操作人重新查询并核对后才能再次提交。503、超时、网络中断或回执不一致时保留整单原请求，不自动重发。旧版已有逐箱待核实记录只重放原接口的一笔请求。
+5. 接收成功后仍询问是否解绑。员工选择确认才调用 `POST /receiving/confirm-vehicle-release`，传新 UUID 和成功接收的 `receivingRequestId`。联调时需验证新接收请求号能否关联解绑，以及扫车时按单查询是否按约返回 404。
+
+## 2026-12-28 板件扫码确认转箱
+
+[OpenAPI 2.0.1](nari-logistics.openapi.json) 的 `2026-12-28.transfer.1` 增加 `POST /api/v1/business/nari-logistics/boxes/bindings/transfer-by-codes`。按配套后端版本发布，现场联调待验证。当前仅适配板件扫码绑箱。
+
+- `GET /panels` 和拼板候选按 `currentBoxCode` 区分归属。纯新增保留 `bind-by-codes`。含其他箱板件时，预览传 `requestId`、`boxCode`、`version`、有序 `items`，仅转入项带 `fromBoxCode`，新增项省略该字段。
+- 收到 `CONFIRMATION_REQUIRED` 时校验目标、原箱、逐件明细和顺序，展示 `message` 及 `mixed` 对应的确认按钮。确认传新请求标识、原始快照、`confirmationToken`、`confirmTransfer=true` 和明确的 `confirmMixed`。凭据仅在内存中使用。
+- 转箱成功回执是扁平结构，按 `SUCCESS`、`requestId`、`boxCode`、`version`、`affectedCount`、`materialQuantity` 校验。409 后须手动重查并重新预览。超时或 503 只允许原阶段、原请求重试。旧后端缺少接口时保留草稿，禁止分步解绑重绑。详见[业务 SPEC 第 4.1 节](industrial-mobile-business-spec.md#41-板件确认转箱)。
+
+## 2026-12-28 运输目标功能区、装车统计与地标状态
+
+依据 [OpenAPI 2.0.1](nari-logistics.openapi.json) 的 `2026-12-28.zone.1` 版，以下路径相对 `/api/v1/business/nari-logistics`。
+
+- `GET /logistics/options` 和 `GET /warehouse-logistics/options` 的 `destinations[].location` 与返回的 `recommendedDestination` 都必须包含 `storageCode`、`storageName`。按 `floorCode`、`storageCode`、`locationCode` 逐级定位，展示对应名称。保留物理区域 `areaCode`、`areaName`。缺少功能区或推荐信息与候选不符时提示重扫。呼叫空载具仍按物理区域选起点。
+- 两个发起页面的目标刷新和车位关系以本文“发起物流任务与缴库发起”一节为准。
+- `GET /loading/boxes` 读取 `data.box.materialQuantity` 和 `data.box.orderNos`，与料箱绑车共用统计规则。只汇总已配对箱，空箱按 0 件、空订单列表计入箱数。删除或清空时即时重算。无需追加查箱请求，`POST /loading/batch-load` 的报文不变。
+- `GET /locations/status` 仅显示 `FREE` 和 `OCCUPIED`。仅 `FREE`、`free=true` 且无绑定信息时显示空闲。旧状态或标志矛盾时显示占用并保持只读。释放仍按整层原始记录校验直接绑定及版本。
+
+## 2026-12-28 缴库申请结果核实
+
+按《PDA 缴库申请结果处理说明》和本地 OpenAPI 2.0.1，单箱及整车使用 `POST /warehouse-applications/submit`，多箱使用 `POST /warehouse-applications/batch-submit`。仅 HTTP 200、业务码 0、回执请求号与原请求号相同、申请单号非空且 SAP 单号数组非空并逐项有效时直接确认成功。兼容字段 `wmsPendingCreated` 和处理时间不影响判断。
+
+- 原请求按账号及环境保存，包含端点、原顺序、版本和箱车范围。未决时保留 POST 响应体和 `traceId`。普通参数校验失败提示修正。409、503 未在这两个 POST 的 OpenAPI 响应中逐项列出，收到后自动只读查询一次，不按状态码或消息解除保护。
+- 查询使用完整路径 `GET /api/v1/business/nari-operation-record`，由客户端编码 `requestId`、`eventType=nari_warehouse_applications_submit`、`page=1`、`size=2`。单箱、整车和多箱使用相同事件名。只接受 HTTP 200、业务码 0、`total=1` 且唯一一条记录的请求号和事件名均匹配。
+- 进入或恢复缴库申请页时，以原账号及环境逐笔查询单箱、整车和多箱历史请求，兼容旧版单条缓存。扫描原车、原箱或载有原箱的其他料车时先核实，同一页面内并发核实同一请求只发一次 GET。确认 `SAP_REJECTED` 后仅移除该请求对应的料车和料箱保护。查询期间可正常提交无关申请。重新申请需重读资格及版本，由员工确认后使用新请求号。
+- `afterState`、`resultSnapshot` 是 JSON 字符串，内部结构需随后端升级回归。前者提供 `status` 和 `reason`。仅 `SUCCEEDED` 才解析后者，按提交回执的同一规则核对。禁止记录或向员工展示整条操作记录。
+- SAP 明确拒绝或建单前失败按[业务 SPEC 第 19 节](industrial-mobile-business-spec.md)结束该笔并重扫。部分受理、结果未知、仅 SAP 成功检查点、查询异常或身份无法确定时继续保护整批。操作记录查询需向 PDA 账号授权，查询失败不会触发 POST。请求号冲突需人工核对账号及原请求体。若后台确需续办，须复用原账号、接口、请求号和完整原请求体，PDA 核实按钮不执行续办。
+
+## 2026-12-28 料箱绑车待绑汇总
+
+按 [OpenAPI 2.0.1](nari-logistics.openapi.json) 的 `2026-12-28.boxfree.3` 版，`GET /vehicles/direct-bindings/box-candidates` 在 `data.box` 中必返非负整数 `materialQuantity` 和字符串数组 `orderNos`。空箱返回 `0` 和 `[]`。若允许绑定但缺少统计字段，提示数据不完整，本次不加入清单。
+
+仅对已加入本次待绑列表的箱累加板件数，生产订单号按文本去除首尾空白，忽略空白项并跨箱去重。换绑待确认时不计入。前端不逐箱另查明细，提交报文不增加统计字段。已绑统计仍由 `GET /vehicles/load-summary` 提供，成功后刷新涉及的料车。
+
+## 2026-12-28 发起物流任务与缴库发起
+
+以 [OpenAPI 2.0.1](nari-logistics.openapi.json) 的 `2026-12-28.transfer.1` 为准。下列路径相对 `/api/v1/business/nari-logistics`。两个页面须与返回 `requiresVehicleScan` 和组合查询快照的后端配套上线。
+
+| 操作 | 发起物流任务 | 缴库发起 |
+| --- | --- | --- |
+| 查询起点或组合 | `GET /logistics/options` | `GET /warehouse-logistics/options`，同次返回料箱及物料汇总 |
+| 提交 | `POST /logistics/tasks`，指定 `originLocationCode` 和 `destinationMode=SPECIFIED` | `POST /warehouse-logistics/tasks`，位置入口用 `scanType=LOCATION` 和原起点 `scanCode` |
+
+1. 人工首扫仅传起始库位 `scanCode`。核对起点身份，不能把查询错误视作空位。`requiresVehicleScan=true` 时无 `object`，即使 `eligibility.allowed=false` 也允许预览、预选，禁止提交。缴库空位须返回 `boxes=[]` 和 `totalMaterialQuantity=0`。整车申请带车跳转例外，按车号查询，未重扫时沿用 `VEHICLE` 入口。
+2. 补扫或重扫都以原库位 `scanCode` 和本次 `vehicleCode` 重查对应的 options。替换车辆和候选前须校验起点、车号、版本和 64 字符 `bindingSnapshot`。只按 `locationCode` 保留仍可选的目标。失效时清空并要求重选。无推荐时省略 `recommendedDestination`。不另查位置、候选车或缴库申请对象，不提交绑定、解绑或换绑。
+3. 仅在员工发起时调用对应的 tasks。`object` 只传 `containerType`、`containerCode`，`version` 取最新 `object.version`，指定 `destinationLocationCode`。补扫或重扫必须原样传回同次响应的 `bindingSnapshot`。后端在同一事务核对预占、校正车位关系和创建任务，失败回滚。
+4. 409 丢弃本次请求，人工刷新后重新选点，以新 UUID 提交。结果未知仅允许手动重试原 UUID 和原报文，不重新计算版本或快照。PDA 实机与真实服务联调待验证。
+
 ## 2026-12-28 地标查询释放库位
 
 本次对照 [OpenAPI 2.0.1](nari-logistics.openapi.json) 的 `2026-12-28.local.1` 候选版。新增能力尚待联合评审、冻结和部署核验。以下路径相对 `/api/v1/business/nari-logistics`。
@@ -22,10 +79,7 @@
 
 ### 快速运输
 
-- 首扫仅接受起始库位。用库位码查一次 `GET /logistics/options`，校验起点并保留目标集合、品牌、任务类型和资格。成功后本次作业不再查目标。
-- 补扫和重扫料车只调用 `GET /locations/container-candidates`，使用当前选定料车的编码和版本。PDA 不调用库位占用查询、绑定、解绑或换绑接口。更换料车的弹窗只确认本次选择。
-- 点选目标用 `POST /logistics/tasks` 提交首扫库位、选定目标、当前料车和版本。后端负责校验并处理车位关系。发货单号只随原发货料车提交。明确冲突仅提示，不自动重查目标。需要新集合时清空后重新扫库位。
-- **联调关注项**　本地 OpenAPI 的 `LogisticsOptionsResponse` 仍将 `object` 列为必填。空库位需要允许该字段为空或省略，同时返回有效的起点、目标、品牌、类型和资格。本版另有独立的 `POST /locations/rebind-vehicle`。PDA 仍按已确认流程不调用它，建单时能否由后端直接处理新组合需核实。
+首扫库位，补扫或重扫时重新获取组合候选，详见上方“发起物流任务与缴库发起”。成品发货跳转仍需扫描起点，最终料车与发货车一致时才带入 `shippingNo`。
 
 ## 2026-12-10 地标区域与四楼入库
 
@@ -66,11 +120,11 @@
 
 `2026-11-19.application-receiving.production.1` 版明确了缴库申请直接接收的规则。原 45 项 PDA 接口仍可按原路径调用。接收范围及结果以服务端回执和后续查询为准。
 
-- 缴库申请提交收到 HTTP 成功、`code=0`、`message="ok"` 即清除原请求并提示成功。单号用于展示，`wmsPendingCreated=false` 表示接收时生成待上架。
+- 缴库申请成功条件见本文最新的缴库申请结果核实规则。`wmsPendingCreated=false` 表示接收时生成待上架。
 - `GET /receiving/pending-tasks` 按原缴库申请分页，每页20条，后端上限100条。按 `applicationId` 标识记录；`vehicleCode` 可筛原箱码或车码，`locationCode` 筛原对象当前直接位置。摘要无接收资格。
-- `GET /receiving/tasks` 随实际扫码查询。匹配多个申请时由员工选择，携带原扫码和文本 `applicationId` 重查。使用明细的 `task.eligibility` 及 `task.version`，不沿用清单或容器版本。
-- `POST /receiving/confirm` 直接接收使用 `applicationId`，旧运输接收使用 `taskId`，两者仅提交一个。扫箱接收本箱，扫原车接收本申请剩余固定箱。核对回执来源、UUID、对象、箱数和递增版本，再提示成功。独立清理 `POST /receiving/clear-wms-bindings` 仍须提供运输任务 ID。
-- 后端确认时按冻结快照生成 WMS 待上架，兼容旧申请已生成的数据。接收与本次箱车关系解除同事务完成。整车接收解除车与位置的绑定，扫箱仅在父车已无剩余箱时解除父车位置。位置解除后实物占用状态为 `UNKNOWN`。
+- 扫箱按本文上方的整单规则处理。扫车及历史运输使用 `GET /receiving/tasks` 返回的 `task.eligibility` 及 `task.version`，不沿用清单或容器版本。
+- `POST /receiving/confirm` 在原车接收时使用 `applicationId`，历史运输接收使用 `taskId`，两者仅提交一个。独立清理 `POST /receiving/clear-wms-bindings` 仍须提供运输任务 ID。
+- 后端确认时按冻结快照生成 WMS 待上架，兼容旧申请已生成的数据。接收与本次箱车关系解除同事务完成。车与位置解绑由员工确认，位置解除后实物占用状态为 `UNKNOWN`。
 - 3F 整车发货至 4F 指定线边入库地标仍用 `POST /logistics/tasks`，由后端关联发货箱和冻结物料。`lineSideInboundSources` 是查询诊断信息，创建请求仍使用原对象、版本、目标及适用的发货单号。
 - 4F 人工入库和历史记录分别使用“线边入库”“线边入库记录”菜单。新版分开接入批量入库和历史查询。
 - 斯坦德 `BY_STATION` 取消成功可直接返回 `CANCELLED`，海康仍以 `ACCEPTED` 后查询终态。现有页面按两种回执走对应流程。取消后的实物结算及解绑资格仍以服务端查询为准。
@@ -130,8 +184,8 @@
 - 板件解绑查询完整LES关系与逐行批次，实际内容不由列表推断。所选整行提交原字符串关系ID/版本，最多1000条，全部解绑不提交items。完成回执校验UUID、箱码、新版本、关系条数及剩余件数后才清空；未知结果原UUID/内容手动重试，明确拒绝后新UUID，不自动重发。
 - 装车只操作SLOT真实库位关系，由装车料箱查询/批量提交校验与DIRECT关系互斥，不自动解绑。容器摘要内容字段可缺省，缺省或UNKNOWN不视为空载。提交仅含配对箱/库位及各自版本和UUID；通用回执匹配请求与完整配对数量才清空，不推算最新容器版本。未知结果同配对手动复用UUID，明确拒绝或编辑配对后生成新UUID。
 - 位置绑定按独立解绑资格和全部阻塞任务判断；有阻塞先确认取消，携带任务版本及位置/容器双方版本上下文。取消前保存原请求标识，按账号/环境隔离；ACCEPTED包含内部SENDING，显示处理中，不证明调度已受理，和UNKNOWN均只手动查询原请求、不重发取消。503/404保留原关联，不按FLOW错误文字解锁。最终取消后仍刷新库位、容器、阻塞及实物资格，再次确认解绑；占用对象变化必须清空重扫。完整绑定/解绑回执匹配原UUID及实际1条后才清空，未知操作同UUID/内容手动重试。
-- 缴库申请按全对象版本提交。关联物料按 `orderNo` 分组，保留箱与物料行的关系。箱内物料详情使用 `WAREHOUSE_APPLICATION` 用途。回执须包含原 UUID、申请编号、SAP 单号、处理时间和布尔型 `wmsPendingCreated`。新版申请在 MES 校验、SAP 申请和本地记录完成后返回 `false`，历史成功请求可回放 `true`，两种完整回执都显示申请成功并清空。409、408、5xx、网络或回执异常均保留原请求，由人员以原 UUID 和旧版本手动重试，后端按检查点续办。首次其他明确 4xx 结束该请求。
-- 2026-10-19.1明确无SAP/WMS效果的失败需核实失败及保护释放已持久化，才可刷新、新UUID；内部检查点不是公开字段。前端不解析MES_REJECTED等message状态，不自行决定哪个阶段续办。接收任务查询仅刷新版本/接收进度，不能证明原WMS清理回滚，即使新版本/已接收仍不得更换未决请求的UUID。
+- 缴库申请按整车、单箱或多箱提交。关联物料按 `orderNo` 分组，保留箱与物料行的关系。箱内物料详情使用 `WAREHOUSE_APPLICATION` 用途。回执与核实规则见本文“缴库申请结果核实”。
+- 接收任务查询仅刷新版本和接收进度，不能证明原 WMS 清理回滚。即使已有新版本或已接收，仍不得更换未决清理请求的 UUID。
 - 缴库接收确认与 WMS 历史清理各自保存原请求，按账号和环境隔离。接收确认的 409、408、5xx、网络或回执异常保留原 UUID、对象、任务版本和备注，页面显示“重试接收”。后端按持久化结果判定是否能续办 WMS 或仅补本地。完整接收回执须匹配原请求范围并带最新任务版本和新增接收箱数。重扫仍先查新任务。
 - WMS 历史清理使用独立确认及原任务范围。清理返回后按原任务 ID 和对象重查最新版本，查询失败移除旧快照。未决清理始终使用原 UUID 和原任务版本。`affectedCount` 表示完成清理的箱数，远端按箱码及 `status=100` 清理，可能影响同箱其他申请。
 - 待接收清单沿用载具/位置精确条件、每页20条和后端排序；任务为运输查询投影，部分接收仍保留，完整范围完成后由后端退出。前端只读显示派生状态与箱数，不按资格自行筛选；文本任务ID、标准任务/容器版本及进度校验不通过时整页保留原数据供手动重试。可选位置不推断，隐藏停止事件与迟到响应，恢复时查第一页，不发接收/清理/物流写请求。
@@ -142,7 +196,7 @@
 - 可取消清单当前返回全部未结算是后端待修缺陷，不是新需求；keyword当前匹配任务号/起止位置而非容器/AGV，排序也有偏差。前端不新增资格筛选、不重排、不改已确认搜索条件，交由后端统一筛选、分页及检索实现。
 - 呼叫空载具只查目标位置的完整候选，默认响应首项且切换同步载具/版本。候选资格由后端提供，实际内容缺省/UNKNOWN不视为空载；可信当前位置可缺省，若返回须与该起点一致。提交核验原UUID、完整任务/标准版本、载具及非旧聚合版本、真实起止与状态/时间，完整任务UNKNOWN仍代表已创建；成功仅提示并清空。网络/408/5xx/异常回执的手动重试保留原UUID及完整输入，明确拒绝或确认更换起点/目标后新请求；弹窗禁止背景操作、隐藏清空且不自动恢复写入。
 - 交通管制仍校验完整区域/版本、历史与分页；锁定/释放回执可能是历史重放，成功后无论有无筛选均重新查询第一页，下一操作必须使用新查询值。刷新失败保留列表并禁止操作，手动重试查询，不重复已成功写入。未知写入仍复用原区域/动作/版本/UUID，不自动重发；二次确认、固定状态按钮及隐藏只读恢复不变，不把控制释放当作车辆离开或任务取消。
-- 缴库发起只查扫描码，精确匹配车码/起始位置恢复提交类型；位置关联料箱失败，固定GENERAL及唯一必返推荐，不截断候选/箱/物料。实际内容与零物料独立，可选名称/单位/文本批次不阻断，WAREHOUSE_LOGISTICS只读详情不改提交版本。提交仍仅原扫描身份、载具/版本、目标及UUID，不加品牌/类型/物料选集或重复申请SAP。完整关联任务/版本、品牌/类型、真实起止及状态/时间才清空；未知结果原UUID手动重试，明确拒绝或改目标/新扫描后新请求，隐藏不恢复写入。
+- 缴库发起按本页“缴库发起先扫库位”流程查询并提交。位置关联料箱时拒绝，固定 GENERAL 及唯一推荐。实际内容与零物料独立，名称、单位和文本批次可选。WAREHOUSE_LOGISTICS 只读详情不改提交版本。完整关联任务、版本、品牌、类型、真实起止及状态时间才清空。未知结果原 UUID 手动重试，明确拒绝或改变车辆、版本、目标后使用新请求。
 - 手动叫料候选校验完整三级目标/运行版本、唯一箱/版本/数量及资格原因，起始位置摘要允许缺省层级；不新增订单主数据或生产计划依赖。编辑订单保留原清单，显式查询成功才替换；初次明确拒绝后保留位置/订单、自动刷新一次清单并清除勾选。完整回执关联原UUID/订单/目标/ISO时间及每箱唯一文本任务，支持包括CANCELLED在内六种简化派送状态；完整回执中的UNKNOWN/FAILED/CANCELLED不表示任务未创建，不重新创建或轮询派送。点击“重试原请求”复用原UUID及完整入参提交，不调用独立结果查询、不自动重发。原 `.real.*` 记录兼容旧位置上下文并按账号/环境隔离；无法读取/记录最终结果时保留原记录并禁止新提交，仅提供本地重读。隐藏不显示迟到页面结果，迟到写回仅更新原作用域记录；返回不自动提交、原请求仍运行时禁止并发重试，账号/环境改变后重新进入页面。
 - 历史模拟业务记录不迁移到真实业务，旧 `.mock` 存储记录不会读取；不删除真实待确认记录。
 

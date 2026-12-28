@@ -12,7 +12,7 @@ const flow = useLogisticsCreation();
 const {
   vehicle, site, paired, shipment, setShipment, hint, replacement, pending, issue, notice, busy, disabled,
   candidates, visible, floors, expandedFloor, search, filter, toggleFloor, notify, clear, scan,
-  cancelReplacement, confirmReplacement, submit, retry
+  cancelReplacement, confirmReplacement, submit, retry, preselected, needsRefresh, refresh
 } = flow;
 const input = ref('');
 const scanRevision = ref(0);
@@ -77,7 +77,7 @@ onBackPress(() => {
         <view v-if="prompt" class="prompt">{{ prompt }}</view>
       </view>
       <view class="heading">
-        <text>{{ site && !vehicle ? '补扫料车后可选择目标地标' : '选择目标地标后立即发起运输' }}</text>
+        <text>{{ needsRefresh ? '请刷新目标' : site && !vehicle ? '可预选目标，补扫料车后再发起' : '选择目标地标后立即发起运输' }}</text>
         <text v-if="candidates.length">共 {{ visible.length }} 个</text>
       </view>
       <view v-if="pending" class="card status" role="status">
@@ -90,22 +90,27 @@ onBackPress(() => {
       <view v-else-if="candidates.length" class="card targets">
         <view class="search">
           <view class="search-icon" aria-hidden="true" />
-          <input :value="search" :disabled="disabled" placeholder="搜索区域、地标名称或编码"
+          <input :value="search" :disabled="disabled" placeholder="搜索功能区、地标名称或编码"
             aria-label="搜索目标地标" confirm-type="search" @input="updateSearch" />
           <button v-if="search" class="clear-search" :disabled="disabled" aria-label="清除搜索" @tap="filter('')">×</button>
         </view>
-        <scroll-view :key="search" class="list" scroll-y>
+        <scroll-view :key="expandedFloor + ':' + search" class="list" scroll-y :show-scrollbar="true">
           <view v-if="!visible.length" class="empty">未找到匹配的目标地标</view>
           <view v-for="floor in floors" :key="floor.code">
             <button class="floor" :disabled="disabled" :aria-expanded="expandedFloor === floor.code" @tap="toggleFloor(floor.code)">
               <view class="arrow" :class="{ open: expandedFloor === floor.code }" />
-              <text>{{ floor.name }}</text><text>{{ floor.items.length }} 个</text>
+              <text>{{ floor.name }}</text><text>{{ floor.count }} 个</text>
             </button>
             <template v-if="expandedFloor === floor.code">
-              <button v-for="target in floor.items" :key="target.locationCode" class="target" :disabled="disabled || !paired" @tap="submit(target)">
-                <view><view>{{ target.locationName }}</view><view class="meta">{{ target.areaName }} · {{ target.locationCode }}</view></view>
-                <text v-if="paired">发起运输 ›</text>
-              </button>
+              <view v-for="storage in floor.storages" :key="storage.code">
+                <view class="storage-heading"><text>{{ storage.name }}</text><text>{{ storage.items.length }} 个</text></view>
+                <button v-for="target in storage.items" :key="target.locationCode" class="target" :class="{ selected: preselected === target }"
+                  :disabled="disabled" @tap="submit(target)">
+                  <view><view>{{ target.locationName }}</view><view class="meta">{{ target.locationCode }}</view></view>
+                  <text v-if="preselected === target" class="tag">已预选</text>
+                  <text v-if="paired">发起运输 ›</text><text v-else-if="preselected !== target">预选 ›</text>
+                </button>
+              </view>
             </template>
           </view>
         </scroll-view>
@@ -118,6 +123,7 @@ onBackPress(() => {
     <view class="footer">
       <button v-if="pending" class="primary" :disabled="busy" @tap="retry">重试原请求</button>
       <button v-else :disabled="disabled" @tap="clearPage">清空页面</button>
+      <button v-if="needsRefresh" class="primary" :disabled="disabled" @tap="refresh">刷新目标</button>
     </view>
     <view v-if="replacement" class="shade" @touchmove.stop.prevent>
       <view class="dialog card" role="dialog" aria-modal="true" aria-label="是否更换料车">
@@ -126,7 +132,7 @@ onBackPress(() => {
           <view class="info"><text>起始库位</text><text>{{ site }}</text></view>
           <view class="info"><text>当前料车</text><text>{{ vehicle?.containerCode }}</text></view>
           <view class="info"><text>新料车</text><text>{{ replacement.containerCode }}</text></view>
-          <view class="explain">仅更换本次运输的料车，起始库位和目标列表保持不变。</view>
+          <view class="explain">确认后更新本次料车和可选目标，发起运输时才处理车位关系。</view>
         </view>
         <view class="actions">
           <button @tap="cancelReplacement">取消</button>
@@ -147,7 +153,7 @@ button[disabled] { opacity: 0.55; }
 button:focus-visible { outline: 2px solid #0d9496; outline-offset: -2px; }
 .nav-back { border: 0; background: transparent; color: white; text-align: left; }
 .success-notice { pointer-events: none; }
-.content { flex: 1; min-height: 0; padding: 16rpx 20rpx 0; display: flex; flex-direction: column; gap: 14rpx; }
+.content { flex: 1; height: 0; min-height: 0; padding: 16rpx 20rpx 0; display: flex; flex-direction: column; gap: 14rpx; }
 .content > * { flex-shrink: 0; }
 .card { background: white; border: 1px solid #cee1e3; border-radius: 10rpx; overflow: hidden; }
 .source { padding: 6rpx 18rpx; }
@@ -164,20 +170,25 @@ button:focus-visible { outline: 2px solid #0d9496; outline-offset: -2px; }
 .empty-hint { margin-top: 16rpx; font-size: 24rpx; }
 .status { padding: 20rpx; font-size: 26rpx; line-height: 1.6; overflow-y: auto; overflow-wrap: anywhere; flex-shrink: 1; }
 .status view:first-child { font-weight: 600; margin-bottom: 6rpx; }
-.targets { display: flex; flex-direction: column; min-height: 0; flex-shrink: 1; }
+// Give the WebView a bounded scroll viewport, independent of the number of targets.
+.content > .targets { display: flex; flex-direction: column; flex: 1; height: 0; min-height: 0; }
 .search { display: flex; align-items: center; height: 74rpx; flex-shrink: 0; gap: 16rpx; padding: 0 18rpx; border-bottom: 1px solid #dbe9e8; }
 .search input { flex: 1; min-width: 0; height: 100%; font-size: 28rpx; }
 .search-icon { width: 22rpx; height: 22rpx; border: 3rpx solid #57767b; border-radius: 50%; position: relative; }
 .search-icon::after { content: ''; position: absolute; right: -9rpx; bottom: -5rpx; width: 12rpx; height: 3rpx; background: #57767b; transform: rotate(45deg); }
 .clear-search { height: 64rpx; width: 64rpx; font-size: 36rpx; border: 0; line-height: 64rpx; }
-.list { min-height: 0; flex-shrink: 1; overflow: hidden; }
+.list { flex: 1; height: 0; min-height: 0; }
 .floor, .target { display: flex; align-items: center; text-align: left; gap: 14rpx; width: 100%; height: auto; min-height: 70rpx; line-height: 1.4; padding: 10rpx 20rpx; border: 0; border-bottom: 1px solid #dfebed; border-radius: 0; overflow-wrap: anywhere; }
 .floor { color: #325a60; background: #edf6f5; }
 .floor text:last-child { margin-left: auto; font-size: 24rpx; font-weight: 400; flex-shrink: 0; }
 .arrow { width: 12rpx; height: 12rpx; border: solid #507075; border-width: 0 2rpx 2rpx 0; transform: rotate(-45deg); }
 .arrow.open { transform: rotate(45deg) translateY(-3rpx); }
+.storage-heading { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; font-size: 25rpx; font-weight: 600; color: #087779; padding: 12rpx 20rpx; background: #f7fbfb; border-bottom: 1px solid #e5eeee; overflow-wrap: anywhere; }
+.storage-heading text:last-child { flex-shrink: 0; font-size: 22rpx; color: #527378; font-weight: 400; }
 .target { min-height: 100rpx; justify-content: space-between; font-size: 28rpx; color: #183f45; }
 .targets .target[disabled] { background: #f6f9f9; color: #47686f; opacity: 1; }
+.target.selected { background: #e6f6f6; box-shadow: inset 6rpx 0 #0d9496; }
+.target > view { min-width: 0; margin-right: auto; }
 .target > text { flex-shrink: 0; color: #087779; font-size: 24rpx; }
 .meta { color: #536f75; font-size: 24rpx; font-weight: 400; margin-top: 4rpx; }
 .footer, .actions { flex-shrink: 0; display: flex; gap: 12rpx; padding: 14rpx 20rpx calc(14rpx + env(safe-area-inset-bottom)); }

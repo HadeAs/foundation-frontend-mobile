@@ -195,7 +195,7 @@ describe('panel packing 2026-10-12.1', () => {
       expect(api.getPanel).toHaveBeenCalledTimes(1);
       hooks.show.forEach(show => show()); broadcast('P2'); await vi.dynamicImportSettled();
       expect(wrapper.get('.box-card').text()).toContain('BOX-1');
-      expect(wrapper.findAll('.material-heading').map(row => row.text())).toEqual(['BOUND已绑定', 'P1待绑定', 'P2待绑定']);
+      expect(wrapper.findAll('.material-heading').map(row => row.text())).toEqual(['BOUND已绑定', 'P1新增', 'P2新增']);
       expect(api.getBox).toHaveBeenCalledOnce(); expect(api.bind).toHaveBeenCalledOnce();
       await wrapper.findAll('.footer button')[0].trigger('tap');
       expect(wrapper.find('.box-card').exists()).toBe(false); expect(wrapper.findAll('.material-card')).toHaveLength(0);

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { logisticsApi as api, type CreateLogisticsRequest, type LogisticsOptions, type TaskCreationResponse } from '../logistics';
-import { locationBindingApi as locations } from '../locationBinding';
 import { ApiRequestError } from '../nariRequest';
 import { useLogisticsCreation } from '../../composables/useLogisticsCreation';
 import LogisticsPage from '../../pages/logistics-create/index.vue';
@@ -11,10 +10,10 @@ const hooks = vi.hoisted(() => ({ show: [] as (() => void)[], hide: [] as (() =>
 vi.mock('@dcloudio/uni-app', () => ({ onShow: (fn: () => void) => hooks.show.push(fn), onHide: (fn: () => void) => hooks.hide.push(fn),
   onBackPress: vi.fn(), onLoad: (fn: (query: Record<string, string>) => void) => hooks.load.push(fn) }));
 const snapshot = (type: 'BOX' | 'VEHICLE' = 'VEHICLE'): LogisticsOptions => ({
-  object: { containerType: type, containerCode: type === 'BOX' ? 'BOX-1' : 'CAR-1', version: 7 },
+  requiresVehicleScan: false, object: { containerType: type, containerCode: type === 'BOX' ? 'BOX-1' : 'CAR-1', version: 7 },
   origin: { locationCode: 'KW-1', locationName: '起始接驳位' }, vendor: type === 'BOX' ? 'HIKVISION' : 'STANDARD', taskType: 'GENERAL',
   destinations: [1, 2].map(index => ({ recommended: index === 1, location: { locationCode: 'DEST-' + index, locationName: '目标' + index,
-    floorCode: 'F' + index, floorName: index === 1 ? '一层' : '二层', areaCode: 'AREA-1', areaName: '库房区' } })), eligibility: { allowed: true }, returnLineSideEligibility: { allowed: true, reason: null }
+    floorCode: 'F' + index, floorName: index === 1 ? '一层' : '二层', areaCode: 'AREA-1', areaName: '库房区', storageCode: 'S1', storageName: '入库功能区' } })), eligibility: { allowed: true }, returnLineSideEligibility: { allowed: true, reason: null }
 });
 const receipt = (input: CreateLogisticsRequest): TaskCreationResponse => ({ requestId: input.requestId,
   task: { taskId: '9007199254741001', taskNo: 'WL-1', version: 3, vendor: input.vendor, taskType: input.taskType,
@@ -60,7 +59,7 @@ describe('quick vehicle dispatch', () => {
     const flow = useLogisticsCreation(); await flow.scan('KW-1'); await flow.submit(flow.candidates.value[0]); expect(create).toHaveBeenCalledOnce();
     await flow.retry(); expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
   });
-  it.each([400, 409])('starts a new UUID only after explicit rejection %s', async status => {
+  it.each([400])('starts a new UUID only after explicit rejection %s', async status => {
     vi.spyOn(api, 'getOptions').mockResolvedValue(snapshot()); const create = vi.spyOn(api, 'create').mockRejectedValue(new ApiRequestError('明确拒绝', status));
     const flow = useLogisticsCreation(); await flow.scan('KW-1'); await flow.submit(flow.candidates.value[0]); await flow.submit(flow.candidates.value[0]);
     expect(create.mock.calls[1][0].requestId).not.toBe(create.mock.calls[0][0].requestId); expect(flow.options.value).not.toBeNull();
@@ -133,8 +132,8 @@ describe('quick vehicle dispatch', () => {
     flow = useLogisticsCreation(); flow.resume(); expect(create).toHaveBeenCalledOnce(); expect(flow.options.value).toBeNull();
   });
   it('keeps a rescan dialog over sleep, blocks background actions, then dispatches only on tapping a destination', async () => {
-    vi.spyOn(api, 'getOptions').mockResolvedValue(snapshot());
-    vi.spyOn(locations, 'getContainer').mockResolvedValue({ container: { ...snapshot().object, containerCode: 'CAR-2', version: 12 }, eligibility: { allowed: true } });
+    vi.spyOn(api, 'getOptions').mockResolvedValueOnce(snapshot()).mockResolvedValue({ ...snapshot(),
+      object: { ...snapshot().object, containerCode: 'CAR-2', version: 12 }, bindingSnapshot: 'B'.repeat(64) });
     const create = vi.spyOn(api, 'create').mockImplementation(async input => receipt(input));
     const wrapper = mount(LogisticsPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
     try {
@@ -148,6 +147,7 @@ describe('quick vehicle dispatch', () => {
       expect(wrapper.getComponent(ScanInput).props('modelValue')).toBe('');
       expect(wrapper.getComponent(ScanInput).props('placeholder')).toBe('可重扫新的料车');
       expect(wrapper.findAll('.target')).toHaveLength(1);
+      expect(wrapper.get('.storage-heading').text()).toContain('入库功能区');
       expect(wrapper.get('.target').text()).toContain('DEST-1');
       await wrapper.findAll('.floor')[1].trigger('tap');
       expect(wrapper.findAll('.floor').map(item => item.attributes('aria-expanded'))).toEqual(['false', 'true']);
@@ -163,7 +163,7 @@ describe('quick vehicle dispatch', () => {
       await wrapper.get('.dialog .primary').trigger('tap'); await flushPromises();
       expect(wrapper.get('.source').text()).toContain('CAR-2');
       expect(wrapper.findAll('.floor').map(item => item.attributes('aria-expanded'))).toEqual(['false', 'true']);
-      expect(api.getOptions).toHaveBeenCalledOnce();
+      expect(api.getOptions).toHaveBeenLastCalledWith('KW-1', 'CAR-2');
       expect(wrapper.get('.target').text()).toContain('DEST-2');
       expect(create).not.toHaveBeenCalled();
       await wrapper.get('.target').trigger('tap'); await flushPromises();
@@ -172,9 +172,39 @@ describe('quick vehicle dispatch', () => {
       expect(wrapper.get('.source').text()).not.toMatch(/CAR-2|KW-1/);
     } finally { wrapper.unmount(); }
   });
+  it('长目标列表独立滚动，从列表末尾切换楼层后回到开头，滑动不发单', async () => {
+    const data = snapshot();
+    data.destinations = data.destinations.flatMap(item => Array.from({ length: 40 }, (_, index) => ({
+      ...item, location: { ...item.location, locationCode: item.location.locationCode + '-' + (index + 1) }
+    })));
+    const get = vi.spyOn(api, 'getOptions').mockResolvedValue(data);
+    const create = vi.spyOn(api, 'create').mockImplementation(async input => receipt(input));
+    const page = mount(LogisticsPage, { global: { stubs: {
+      'scroll-view': { props: { scrollY: Boolean }, template: '<div :data-scroll-y="scrollY"><slot /></div>' }
+    } } });
+    try {
+      hooks.show.forEach(fn => fn());
+      page.getComponent(ScanInput).vm.$emit('scan', 'KW-1'); await flushPromises();
+      const list = page.get('.list');
+      expect(list.attributes('data-scroll-y')).toBe('true');
+      expect(list.find('.search').exists()).toBe(false);
+      expect(list.find('.footer').exists()).toBe(false);
+      expect(list.findAll('.target').at(-1)?.text()).toContain('DEST-1-40');
+      list.element.scrollTop = 1700;
+      await list.trigger('scroll');
+      await list.findAll('.floor')[1].trigger('tap');
+      const next = page.get('.list');
+      expect(next.element.scrollTop).toBe(0);
+      expect(next.get('.target').text()).toContain('DEST-2-1');
+      expect(get).toHaveBeenCalledOnce();
+      expect(create).not.toHaveBeenCalled();
+      await next.findAll('.target').at(-1)!.trigger('tap'); await flushPromises();
+      expect(create.mock.lastCall?.[0].destinationLocationCode).toBe('DEST-2-40');
+    } finally { page.unmount(); }
+  });
   it('空库位能查看及搜索目标，补扫料车后才可点击发起', async () => {
-    const get = vi.spyOn(api, 'getOptions').mockResolvedValue({ ...snapshot(), object: null });
-    vi.spyOn(locations, 'getContainer').mockResolvedValue({ container: snapshot().object, eligibility: { allowed: true } });
+    const get = vi.spyOn(api, 'getOptions').mockResolvedValueOnce({ ...snapshot(), object: null, requiresVehicleScan: true,
+      eligibility: { allowed: false, reason: '请补扫' } }).mockResolvedValue({ ...snapshot(), bindingSnapshot: 'X'.repeat(64) });
     const create = vi.spyOn(api, 'create').mockImplementation(async input => receipt(input));
     const page = mount(LogisticsPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
     try {
@@ -182,12 +212,15 @@ describe('quick vehicle dispatch', () => {
       const scan = async (code: string) => { page.getComponent(ScanInput).vm.$emit('scan', code); await flushPromises(); };
       await scan('KW-1');
       expect(page.getComponent(ScanInput).props('placeholder')).toBe('请补扫料车');
-      expect(page.get('.target').attributes('disabled')).toBeDefined();
+      expect(page.get('.target').text()).toContain('预选');
       await page.get('.search input').setValue('DEST-2');
+      await page.get('.target').trigger('tap');
+      expect(page.get('.target').text()).toContain('已预选');
       await scan('CAR-1');
+      expect(page.get('.target').text()).toContain('已预选');
       expect(page.get('.target').text()).toContain('DEST-2');
       expect(page.get('.target').attributes('disabled')).toBeUndefined();
-      expect(get).toHaveBeenCalledOnce();
+      expect(get).toHaveBeenLastCalledWith('KW-1', 'CAR-1');
       expect(create).not.toHaveBeenCalled();
       await page.get('.target').trigger('tap'); await flushPromises();
       expect(create.mock.lastCall?.[0]).toMatchObject({ object: { containerCode: 'CAR-1' }, destinationLocationCode: 'DEST-2' });

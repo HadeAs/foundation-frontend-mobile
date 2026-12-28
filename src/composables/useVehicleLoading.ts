@@ -1,3 +1,4 @@
+import { checkBoxStatistics, summarizePendingLoad } from '../services/pendingLoad';
 import { useVehicleLoadSummary } from './useVehicleLoadSummary';
 import { computed, ref } from 'vue';
 import { vehicleLoadingApi as api, type VehicleSlot, type LoadingBox, type LoadPair } from '../services/vehicleLoading';
@@ -22,6 +23,7 @@ export function useVehicleLoading() {
   const notice = ref<{ text: string; error: boolean } | null>(null);
   const pending = computed(() => pairs.value.find((pair) => !pair.box));
   const completeCount = computed(() => pairs.value.filter((pair) => pair.box).length);
+  const pendingSummary = computed(() => summarizePendingLoad(pairs.value.flatMap(pair => pair.box ? [pair.box.box] : [])));
   const canSubmit = computed(() => !!pairs.value.length && pairs.value.length <= 1000 && !pending.value && !busy.value);
   let generation = 0;
   let active = true;
@@ -56,6 +58,7 @@ export function useVehicleLoading() {
           !optionalText(result.loadedVehicleCode) || !optionalText(result.loadedSlotCode)) throw new Error('箱信息不完整或与扫描编码不一致');
         if (!result.eligibility?.allowed) throw new Error(result.eligibility?.reason || '当前箱子不允许装车');
         if (result.loadedVehicleCode || result.loadedSlotCode) throw new Error('该箱子已装车，请先卸车');
+        checkBoxStatistics(result.box);
         target.box = result;
       } else {
         if (pairs.value.some((pair) => pair.slot.slotCode === code)) throw new Error('该载具库位已在待装载列表中，请勿重复扫描');
@@ -104,5 +107,5 @@ export function useVehicleLoading() {
       notify('装载成功');
     });
   }
-  return { summary, pairs, pending, completeCount, canSubmit, busy, notice, notify, clear, pause, resume, dispose, scan, remove, submit };
+  return { summary, pairs, pending, pendingSummary, completeCount, canSubmit, busy, notice, notify, clear, pause, resume, dispose, scan, remove, submit };
 }

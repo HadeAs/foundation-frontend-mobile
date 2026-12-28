@@ -110,6 +110,7 @@ describe('empty vehicle calling', () => {
       window.dispatchEvent(new CustomEvent('pda-scan', { detail: { value: 'KW-05-01' } })); await vi.advanceTimersByTimeAsync(500);
       expect(wrapper.find('.choice').text()).not.toContain('CAR-'); expect(wrapper.text()).toContain('CAR-CALL-001');
       await wrapper.find('.choice').trigger('tap'); const modal = wrapper.findComponent(LocationCascade);
+      expect(modal.text()).toContain('区域'); expect(modal.text()).not.toContain('功能区');
       expect(modal.props('title')).toBe('选择起始位置'); expect(wrapper.findComponent(ScanInput).props('disabled')).toBe(true);
       const pickers = modal.findAllComponents({ name: 'TestPicker' });
       pickers[0].vm.$emit('change', { detail: { value: 0 } }); await wrapper.vm.$nextTick();

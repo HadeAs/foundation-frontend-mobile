@@ -1,7 +1,6 @@
 import { computed, ref, shallowRef } from 'vue';
-import { logisticsApi as api, type SiteLogisticsOptions, type LocationCandidate, type CreateLogisticsRequest } from '../services/logistics';
-import { locationBindingApi as locations, type LocationContainer } from '../services/locationBinding';
-import { checkOptions, checkTaskReceipt, checkVehicle, validCode } from '../services/logisticsValidation';
+import { logisticsApi as api, type SiteLogisticsOptions, type DestinationLocation, type CreateLogisticsRequest } from '../services/logistics';
+import { checkOptions, checkTaskReceipt, validCode } from '../services/logisticsValidation';
 import { ApiRequestError, requestId } from '../services/nariRequest';
 
 type Current = () => boolean;
@@ -9,10 +8,13 @@ const message = (error: unknown) => error instanceof Error ? error.message : '�
 
 export function useLogisticsCreation() {
   const options = shallowRef<SiteLogisticsOptions | null>(null);
-  const vehicle = shallowRef<LocationContainer | null>(null);
+  const vehicle = computed(() => options.value?.object ?? null);
+  const preselected = shallowRef<DestinationLocation | null>(null);
+  const needsRefresh = ref(false);
   const site = computed(() => options.value?.origin.locationCode ?? '');
   const shipment = shallowRef<{ vehicleCode: string; shippingNo: string } | null>(null);
-  const replacement = shallowRef<LocationContainer | null>(null);
+  const proposed = shallowRef<SiteLogisticsOptions | null>(null);
+  const replacement = computed(() => proposed.value?.object ?? null);
   const pending = shallowRef<CreateLogisticsRequest | null>(null);
   const busy = ref(false);
   const issue = ref('');
@@ -35,25 +37,32 @@ export function useLogisticsCreation() {
   }
 
   const candidates = computed(() => {
-    if (pending.value || !options.value?.eligibility.allowed || issue.value) return [];
+    if (pending.value || !options.value || issue.value || needsRefresh.value) return [];
     return options.value.destinations.map(item => item.location);
   });
   const visible = computed(() => {
     const key = search.value.trim().toLowerCase();
-    return candidates.value.filter(item => [item.floorName, item.areaName, item.locationName, item.locationCode]
+    return candidates.value.filter(item => [item.floorName, item.storageCode, item.storageName, item.locationName, item.locationCode]
       .some(value => value.toLowerCase().includes(key)));
   });
   const floors = computed(() => {
-    const groups = new Map<string, { code: string; name: string; items: LocationCandidate[] }>();
+    type StorageGroup = { code: string; name: string; items: DestinationLocation[] };
+    const groups = new Map<string, { code: string; name: string; count: number; storages: Map<string, StorageGroup> }>();
     for (const item of visible.value) {
-      let group = groups.get(item.floorCode);
-      if (!group) {
-        group = { code: item.floorCode, name: item.floorName, items: [] };
-        groups.set(item.floorCode, group);
+      let floor = groups.get(item.floorCode);
+      if (!floor) {
+        floor = { code: item.floorCode, name: item.floorName, count: 0, storages: new Map() };
+        groups.set(item.floorCode, floor);
       }
-      group.items.push(item);
+      let storage = floor.storages.get(item.storageCode);
+      if (!storage) {
+        storage = { code: item.storageCode, name: item.storageName, items: [] };
+        floor.storages.set(item.storageCode, storage);
+      }
+      storage.items.push(item);
+      floor.count++;
     }
-    return [...groups.values()];
+    return Array.from(groups.values(), floor => ({ ...floor, storages: [...floor.storages.values()] }));
   });
   function setSearch(value: string) {
     search.value = value;
@@ -71,9 +80,10 @@ export function useLogisticsCreation() {
   function reset() {
     generation++;
     options.value = null;
-    vehicle.value = null;
+    preselected.value = null;
+    needsRefresh.value = false;
     shipment.value = null;
-    replacement.value = null;
+    proposed.value = null;
     pending.value = null;
     busy.value = false;
     issue.value = '';
@@ -94,18 +104,23 @@ export function useLogisticsCreation() {
     finally { if (id === generation) busy.value = false; }
   }
 
-  async function scanSite(code: string, current: Current) {
-    const result = await api.getOptions(code);
-    if (!current()) return;
-    checkOptions(result, code);
-    // The site owns this list. Scanning a vehicle only changes the task's vehicle and version.
-    vehicle.value = result.object ?? null;
+  function applyOptions(result: SiteLogisticsOptions) {
+    const selected = preselected.value;
     options.value = result;
+    needsRefresh.value = false;
     issue.value = '';
-    if (!result.eligibility.allowed) issue.value = result.eligibility.reason!;
+    if (!result.requiresVehicleScan && !result.eligibility.allowed) issue.value = result.eligibility.reason!;
     else if (!result.destinations.length) issue.value = '当前起点没有可达的空闲目标地标';
+    preselected.value = candidates.value.find(item => item.locationCode === selected?.locationCode) ?? null;
+    if (!visible.value.length && candidates.value.length) setSearch('');
+    if (!floors.value.some(floor => floor.code === expandedFloor.value)) expandedFloor.value = floors.value[0]?.code ?? null;
     if (issue.value) notify(issue.value, true);
-    setSearch('');
+    else if (selected && !preselected.value) notify('预选目标已不可用，请重新选择', true);
+    else if (preselected.value && vehicle.value) {
+      if (!visible.value.includes(preselected.value)) setSearch('');
+      expandedFloor.value = preselected.value.floorCode;
+      notify('已保留预选目标，请点选目标发起运输');
+    }
   }
   async function scan(raw: string) {
     if (disabled.value || !active) return;
@@ -115,20 +130,25 @@ export function useLogisticsCreation() {
       return;
     }
     await run(async current => {
-      if (!site.value) return scanSite(code, current);
-      if (code === site.value) throw new Error('请扫描料车，如需更换起始库位请先清空页面');
-      const result = await locations.getContainer(code);
+      const origin = site.value;
+      if (code === origin) throw new Error('请扫描料车，如需更换起始库位请先清空页面');
+      const result = origin ? await api.getOptions(origin, code) : await api.getOptions(code);
       if (!current()) return;
-      checkVehicle(result, code);
-      if (vehicle.value && vehicle.value.containerCode !== code) replacement.value = result.container;
-      else vehicle.value = result.container;
+      checkOptions(result, origin || code, origin ? code : undefined);
+      if (origin && vehicle.value && vehicle.value.containerCode !== code) {
+        if (!result.eligibility.allowed) throw new Error(result.eligibility.reason);
+        proposed.value = result;
+      } else applyOptions(result);
     });
   }
-  function cancelReplacement() { if (active) replacement.value = null; }
+  function cancelReplacement() { if (active) proposed.value = null; }
   function confirmReplacement() {
-    if (!active || busy.value || !replacement.value) return;
-    vehicle.value = replacement.value;
-    replacement.value = null;
+    if (!active || busy.value || !proposed.value) return;
+    applyOptions(proposed.value);
+    proposed.value = null;
+  }
+  async function refresh() {
+    if (needsRefresh.value && vehicle.value) await scan(vehicle.value.containerCode);
   }
 
   async function send(input: CreateLogisticsRequest) {
@@ -143,20 +163,31 @@ export function useLogisticsCreation() {
         if (!current()) return;
         const rejected = error instanceof ApiRequestError && error.statusCode >= 400 && error.statusCode < 500 && error.statusCode !== 408;
         pending.value = rejected ? null : input;
+        if (rejected && error.statusCode === 409) {
+          needsRefresh.value = true;
+          preselected.value = null;
+          issue.value = error.message + '，请刷新后重新选择目标';
+        }
         throw error;
       }
     });
   }
-  async function submit(location: LocationCandidate) {
+  async function submit(location: DestinationLocation) {
     const source = options.value;
     const car = vehicle.value;
-    if (!active || disabled.value || !source || !car || !location || !visible.value.includes(location) ||
+    if (!active || disabled.value || !source || !location || !visible.value.includes(location) ||
       expandedFloor.value !== location.floorCode) return;
+    if (source.requiresVehicleScan) {
+      preselected.value = location;
+      return;
+    }
+    if (!car || !source.eligibility.allowed) return;
     const shippingNo = shipment.value?.vehicleCode === car.containerCode ? shipment.value.shippingNo : undefined;
     await send({
       requestId: requestId(), object: { containerType: 'VEHICLE', containerCode: car.containerCode },
       version: car.version, vendor: source.vendor, taskType: source.taskType, originLocationCode: site.value,
-      destinationMode: 'SPECIFIED', destinationLocationCode: location.locationCode, ...(shippingNo ? { shippingNo } : {})
+      destinationMode: 'SPECIFIED', destinationLocationCode: location.locationCode,
+      ...(source.bindingSnapshot ? { bindingSnapshot: source.bindingSnapshot } : {}), ...(shippingNo ? { shippingNo } : {})
     });
   }
   async function retry() {
@@ -166,6 +197,6 @@ export function useLogisticsCreation() {
   return {
     options, vehicle, site, paired, shipment, setShipment, hint, replacement, pending, issue, notice, busy, disabled,
     candidates, visible, floors, expandedFloor, search, filter, toggleFloor, notify, clear, pause, resume, dispose,
-    scan, cancelReplacement, confirmReplacement, submit, retry
+    scan, cancelReplacement, confirmReplacement, submit, retry, preselected, needsRefresh, refresh
   };
 }

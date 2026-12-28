@@ -29,6 +29,8 @@ const logisticsInput = { requestId, object, version: 2, vendor: 'STANDARD' as co
   originLocationCode: '起点/1', destinationMode: 'SPECIFIED' as const, destinationLocationCode: '终点/2' };
 const prefix = '/api/v1/business/nari-logistics';
 const responses: Record<string, unknown> = {
+  '/warehouse-applications/submit': { requestId, applicationNo: 'JK-1', sapDocumentNos: ['SAP-1'] },
+  '/warehouse-applications/batch-submit': { requestId, applicationNo: 'JK-2', sapDocumentNos: ['SAP-2'] },
   '/boxes/details': { boxCode: '001', version: 1, contentState: 'EMPTY', runtimeUsage: 'MATERIAL', totalQuantity: 0, orderCount: 0, bindings: [] },
   '/vehicles/load-summary': { vehicleCode: '002', loadedBoxCount: 1, totalMaterialQuantity: 3, orderCount: 1 },
   '/locations/unbind-by-location': { requestId, affectedCount: 1, processedTime: '2026-12-28T04:00:00Z' }
@@ -41,6 +43,11 @@ const cases: [string, string, () => Promise<unknown>][] = [
   ['post', '/panels/joint-candidates/query', () => panels.getJoint(['板件/1'])],
   ['post', '/boxes/bindings/bind-by-codes', () => panels.bind('箱/1', 2, ['板件/1'])],
   ['post', '/boxes/bindings/bind-by-codes', () => panels.bind('箱/1', 2, ['板件/1'], { requestId, confirmMixed: true, confirmationToken: 'server-confirmation-token' })],
+  ['post', '/boxes/bindings/transfer-by-codes', () => panels.transfer({ requestId, boxCode: '箱/1', version: 2,
+    items: [{ panelCode: '0001', fromBoxCode: '箱/2' }, { panelCode: '0002' }] })],
+  ['post', '/boxes/bindings/transfer-by-codes', () => panels.transfer({ requestId, boxCode: '箱/1', version: 2,
+    items: [{ panelCode: '0001', fromBoxCode: '箱/2' }, { panelCode: '0002' }], confirmTransfer: true, confirmMixed: false,
+    confirmationToken: 'server-confirmation-token' })],
   ['post', '/boxes/bindings/unbind-all', () => panels.unbindAll('箱/1', 2)],
   ['post', '/boxes/bindings/bind-by-order', () => panels.bindByOrder('箱/1', 2, '订单/1', 3, '123456789ABC000001ABCDEFG00001234')],
   ['post', '/boxes/bindings/bind-by-order', () => panels.bindByOrder('箱/1', 2, '订单/1', 3, '123456789ABC000001ABCDEFG00001234',
@@ -73,14 +80,23 @@ const cases: [string, string, () => Promise<unknown>][] = [
   ['post', '/locations/unbind-container', () => locations.unbind(locationOperation)],
   ['get', '/warehouse-applications/objects', () => application.getObject(object.containerCode)],
   ['get', '/boxes/materials', () => application.getMaterials('箱/1')],
-  ['post', '/warehouse-applications/submit', () => application.submit(object, 2)],
+  ['post', '/warehouse-applications/submit', () => application.submit(object, 2, requestId)],
   ['post', '/warehouse-applications/batch-submit', () => application.submitBatch({
     requestId, boxes: [{ boxCode: '001', version: 1 }, { boxCode: '002', version: 2 }]
+  })],
+  ['get', '/receiving/application-scan', () => receiving.scanApplication('箱/2')],
+  ['get', '/receiving/application-scan', () => receiving.scanApplication('箱/2', '9007199254741002')],
+  ['post', '/receiving/confirm-application', () => receiving.confirmApplication({
+    requestId, scanCode: '箱/2', applicationId: '9007199254741002', version: 3,
+    pendingBoxDetailIds: ['9223372036854775806', '9007199254741003'], remark: '整单接收'
   })],
   ['get', '/receiving/tasks', () => receiving.query(object.containerCode)],
   ['get', '/receiving/tasks', () => receiving.query(object.containerCode, '9007199254741001')],
   ['get', '/receiving/tasks', () => receiving.query(object.containerCode, { applicationId: '9007199254741002' })],
+  ['get', '/receiving/tasks', () => receiving.query('箱/2', { applicationId: '9007199254741002' })],
   ['post', '/receiving/confirm', () => receiving.confirm({ ...operation, applicationId: '9007199254741002', object })],
+  ['post', '/receiving/confirm', () => receiving.confirm({ ...operation, applicationId: '9007199254741002',
+    object: { containerType: 'BOX', containerCode: '箱/2' }, remark: '同单接收' })],
   ['post', '/receiving/confirm', () => receiving.confirm({ ...operation, taskId: '9007199254741001', object })],
   ['post', '/receiving/confirm', () => receiving.confirm({ ...operation, taskId: '9007199254741001', object, remark: '本次接收清点备注' })],
   ['post', '/receiving/clear-wms-bindings', () => receiving.clearWms({ ...operation, taskId: '9007199254741001', object })],
@@ -100,7 +116,9 @@ const cases: [string, string, () => Promise<unknown>][] = [
   ['get', '/shipping/objects', () => shipping.getObject(object.containerCode)],
   ['post', '/shipping/submit', () => shipping.submit({ ...operation, object, scanType: 'VEHICLE', scanCode: object.containerCode })],
   ['get', '/logistics/options', () => logistics.getOptions(logisticsInput.originLocationCode)],
+  ['get', '/logistics/options', () => logistics.getOptions(logisticsInput.originLocationCode, object.containerCode)],
   ['post', '/logistics/tasks', () => logistics.create(logisticsInput)],
+  ['post', '/logistics/tasks', () => logistics.create({ ...logisticsInput, bindingSnapshot: 'b'.repeat(64) })],
   ['post', '/receiving/confirm-vehicle-release', () => receiving.releaseVehicles({ requestId, receivingRequestId: '8ee95238-fba5-4a8b-8387-303162accef4' })],
   ['post', '/logistics/tasks/{taskId}/resume', () => cancellation.resume('9007199254741001', operation)],
   ['get', '/logistics/tasks/unfinished', () => cancellation.query('AGV/1', 2)],
@@ -112,7 +130,12 @@ const cases: [string, string, () => Promise<unknown>][] = [
   ['get', '/traffic/areas', () => traffic.query({ keyword: '区域', status: 'FREE' }, 2)],
   ['post', '/traffic/areas/{areaCode}/lock', () => traffic.act('区域/1', 'lock', operation)],
   ['post', '/traffic/areas/{areaCode}/release', () => traffic.act('区域/1', 'release', operation)],
+  ['get', '/warehouse-logistics/options', () => warehouse.getOptions('起点/1')],
   ['get', '/warehouse-logistics/options', () => warehouse.getOptions(object.containerCode)],
+  ['get', '/warehouse-logistics/options', () => warehouse.getOptions('起点/1', object.containerCode)],
+  ['post', '/warehouse-logistics/tasks', () => warehouse.create({ ...operation, object, scanType: 'LOCATION',
+    scanCode: '起点/1', destinationLocationCode: '终点/2', bindingSnapshot: 'a'.repeat(64) })],
+  ['post', '/warehouse-logistics/tasks', () => warehouse.create({ ...operation, object, scanType: 'LOCATION', scanCode: '起点/1', destinationLocationCode: '终点/2' })],
   ['post', '/warehouse-logistics/tasks', () => warehouse.create({ ...operation, object, scanType: 'VEHICLE', scanCode: object.containerCode, destinationLocationCode: '终点/2' })],
   ['get', '/order-calls/candidates', () => call.getBoxes('终点/2', '订单/1')],
   ['post', '/order-calls', () => call.submit({ requestId, destinationLocationCode: '终点/2', destinationVersion: 2, orderNo: '订单/1', boxes: [{ boxCode: '箱/1', version: 3 }] })],
@@ -198,7 +221,7 @@ describe('documented Nari requests', () => {
       `get ${prefix}/receiving/not-shelving-records/{id}`
     ];
     expect([...active, ...notYetIntegrated].sort()).toEqual(documented.sort());
-    expect(active).toHaveLength(61);
+    expect(active).toHaveLength(64);
   });
   it.each(['all', 'selected'] as const)('preserves the original request UUID for manually replayed %s panel unbind', async mode => {
     if (mode === 'all') await panels.unbindAll('箱/1', 2, requestId);
@@ -235,11 +258,20 @@ describe('documented Nari requests', () => {
     expect(data).toEqual({ requestId, object, version: 2 });
     checkFields(data, contract.paths[`${prefix}/warehouse-applications/submit`].post.requestBody!.content['application/json'].schema);
   });
-  it('accepts an empty ok acknowledgement only for warehouse application submission', async () => {
+  it('queries only the original warehouse application operation record', async () => {
+    await expect(application.verify(requestId)).resolves.toEqual({ kind: 'VERIFY' });
+    const path = '/api/v1/business/nari-operation-record';
+    const { url, method, data } = network.mock.calls[0][0];
+    expect({ url, method, data }).toEqual({ url: path, method: 'GET',
+      data: { requestId, eventType: 'nari_warehouse_applications_submit', page: 1, size: 2 } });
+    checkFields(data, contract.paths[path].get.parameters![0].schema);
+  });
+  it('rejects an empty ok acknowledgement for warehouse application submission', async () => {
     vi.stubGlobal('uni', { ...uni, request(options: UniNamespace.RequestOptions) {
       options.success?.({ statusCode: 200, header: {}, cookies: [], data: { code: 0, message: 'ok', data: null } });
     } });
-    await expect(application.submit(object, 2, requestId)).resolves.toBeNull();
+    await expect(application.submit(object, 2, requestId)).rejects.toThrow();
+    await expect(application.submitBatch({ requestId, boxes: [{ boxCode: 'A', version: 1 }] })).rejects.toThrow();
     await expect(application.getObject(object.containerCode)).rejects.toThrow();
     await expect(receiving.confirm({ ...operation, taskId: '1', object })).rejects.toThrow();
   });

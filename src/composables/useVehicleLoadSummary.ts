@@ -1,7 +1,11 @@
-import { ref } from 'vue';
+import { getCurrentScope, ref, watch } from 'vue';
 import { containerDetailsApi, type LoadSummary } from '../services/containerDetails';
 
 interface Row { vehicleCode: string; result?: LoadSummary; error?: string }
+
+// Transfer receipts do not identify the source/target vehicles. Refresh only live page summaries.
+const loadRevision = ref(0);
+export function invalidateVehicleLoadSummaries() { loadRevision.value++; }
 
 export function useVehicleLoadSummary() {
   const rows = ref<Row[]>([]);
@@ -34,5 +38,6 @@ export function useVehicleLoadSummary() {
     await Promise.all(Array.from({ length: Math.min(3, rows.value.length) }, next));
   }
   function retry() { return refresh(rows.value.map(row => row.vehicleCode), completed.value); }
+  if (getCurrentScope()) watch(loadRevision, () => { if (rows.value.length) void retry(); });
   return { rows, completed, clear, syncSlots, refresh, retry };
 }

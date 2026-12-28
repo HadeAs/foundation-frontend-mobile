@@ -1,9 +1,10 @@
 import { computed, ref, shallowRef } from 'vue';
-import { warehouseLogisticsApi as api, type WarehouseLogisticsOptions, type WarehouseLogisticsRequest } from '../services/warehouseLogistics';
-import type { LocationCandidate } from '../services/logistics';
+import { warehouseLogisticsApi as api, type WarehouseSiteOptions, type WarehouseLogisticsRequest } from '../services/warehouseLogistics';
+import type { DestinationLocation, LocationCandidate } from '../services/logistics';
 import type { BoxMaterials } from '../services/warehouseApplication';
 import type { MaterialLine } from '../services/vehicleLoading';
 import type { LocationContainer, LocationSummary } from '../services/locationBinding';
+import { checkOptions, sameDestination } from '../services/logisticsValidation';
 import { ApiRequestError, requestId } from '../services/nariRequest';
 
 const text = (v: unknown, max = 128): v is string => typeof v === 'string' && !!v.trim() && v.length <= max;
@@ -27,25 +28,49 @@ function validMaterials(rows: MaterialLine[], total: number) {
     rows.reduce((sum, row) => sum + row.quantity, 0) === total;
 }
 
+function validLoad({ boxes, totalMaterialQuantity }: WarehouseSiteOptions) {
+  if (!Array.isArray(boxes) || !integer(totalMaterialQuantity, 0)) return false;
+  const boxCodes = new Set<string>();
+  const panels = new Set<string>();
+  let total = 0;
+  for (const box of boxes) {
+    if (!box || !text(box.boxCode) || boxCodes.has(box.boxCode) || !integer(box.version) ||
+        !validMaterials(box.materials, box.materialQuantity)) return false;
+    boxCodes.add(box.boxCode);
+    total += box.materialQuantity;
+    for (const row of box.materials) {
+      if (row.lineType !== 'PANEL') continue;
+      if (!row.panelCode || panels.has(row.panelCode)) return false;
+      panels.add(row.panelCode);
+    }
+  }
+  return total === totalMaterialQuantity;
+}
+
 export function useWarehouseLogistics() {
-  const options = shallowRef<WarehouseLogisticsOptions | null>(null);
-  const scanCode = ref('');
-  const scanType = ref<WarehouseLogisticsRequest['scanType']>('VEHICLE');
-  const destination = shallowRef<LocationCandidate | null>(null);
+  const options = shallowRef<WarehouseSiteOptions | null>(null);
+  const origin = computed(() => options.value?.origin ?? null);
+  const vehicle = computed(() => options.value?.object ?? null);
+  const loadDetails = computed(() => options.value?.object ? { ...options.value, object: options.value.object } : null);
+  const needsRefresh = ref(false);
+  const pending = shallowRef<WarehouseLogisticsRequest | null>(null);
+  const scanType = ref<WarehouseLogisticsRequest['scanType']>('LOCATION');
+  const scanCode = computed(() => scanType.value === 'VEHICLE' ? vehicle.value?.containerCode : origin.value?.locationCode);
+  const hint = computed(() => pending.value ? '请先核实缴库任务' : !origin.value ? '扫描或输入起始库位编码' : vehicle.value ? '可重扫载具编码' : '请补扫载具编码');
+  const destination = shallowRef<DestinationLocation | null>(null);
   const detail = shallowRef<BoxMaterials | null>(null);
   const choosing = ref(false);
   const busy = ref(false);
   const notice = ref<{ text: string; error: boolean } | null>(null);
-  const disabled = computed(() => busy.value || choosing.value || !!detail.value);
+  const disabled = computed(() => busy.value || choosing.value || !!detail.value || !!pending.value);
   const candidates = computed(() => options.value?.destinations.map((item) => item.location) || []);
-  const canSubmit = computed(() => !disabled.value && !!options.value?.eligibility.allowed && options.value?.object.containerType === 'VEHICLE' && !!destination.value);
+  const canSubmit = computed(() => !disabled.value && !needsRefresh.value && !options.value?.requiresVehicleScan && !!options.value?.eligibility.allowed && vehicle.value?.containerType === 'VEHICLE' && !!destination.value);
   let generation = 0;
   let active = true;
-  let attempt: WarehouseLogisticsRequest | null = null;
   function notify(message: string, error = false) { notice.value = { text: message, error }; }
   function clear() {
-    generation++; options.value = null; scanCode.value = ''; scanType.value = 'VEHICLE'; destination.value = null;
-    detail.value = null; choosing.value = false; busy.value = false; notice.value = null; attempt = null;
+    generation++; options.value = null; needsRefresh.value = false; pending.value = null; scanType.value = 'LOCATION'; destination.value = null;
+    detail.value = null; choosing.value = false; busy.value = false; notice.value = null;
   }
   function pause() { active = false; }
   function dispose() { active = false; clear(); }
@@ -60,55 +85,58 @@ export function useWarehouseLogistics() {
   }
   async function scan(raw: string, fromVehicleApplication = false) {
     if (disabled.value || !active) return;
-    clear(); const code = raw.trim();
+    const code = raw.trim();
     if (!text(code)) { notify('请输入有效编码（最多128个字符）', true); return; }
     await run(async (current) => {
-      const result = await api.getOptions(code);
+      const site = origin.value?.locationCode;
+      if (site === code) throw new Error('请扫描载具，更换起始库位请先清空页面');
+      const result = site ? await api.getOptions(site, code) : await api.getOptions(code);
       if (!current()) return;
-      if (result?.eligibility?.allowed === false && text(result.eligibility.reason, 500)) throw new Error(result.eligibility.reason);
       if (result?.object?.containerType === 'BOX') throw new Error('当前位置绑定的是料箱，不允许缴库发起');
-      if (!result || result.eligibility?.allowed !== true || result.eligibility.reason !== undefined && !text(result.eligibility.reason, 500) ||
-        !validContainer(result.object) || !validLocation(result.origin) || !['STANDARD', 'HIKVISION'].includes(result.vendor) || result.taskType !== 'GENERAL' ||
-        !Array.isArray(result.destinations) || !result.destinations.length ||
-        !Array.isArray(result.boxes) || !integer(result.totalMaterialQuantity, 0) ||
-        result.boxes.some((box) => !box || !text(box.boxCode) || !integer(box.version) || !validMaterials(box.materials, box.materialQuantity)) ||
-        new Set(result.boxes.map((box) => box.boxCode)).size !== result.boxes.length ||
-        new Set(result.boxes.flatMap(box => box.materials.filter(row => row.lineType === 'PANEL').map(row => row.panelCode))).size !==
-          result.boxes.reduce((sum, box) => sum + box.materials.filter(row => row.lineType === 'PANEL').length, 0) ||
-        result.boxes.reduce((sum, box) => sum + box.materialQuantity, 0) !== result.totalMaterialQuantity) {
-        throw new Error('缴库发起信息不完整，请重新扫描');
+      checkOptions(result, site || code, site ? code : undefined, !site && fromVehicleApplication);
+      if (!result.requiresVehicleScan && (!result.eligibility.allowed || !result.destinations.length)) {
+        // A fresh denial for the displayed vehicle supersedes its old permission.
+        if (site && code === vehicle.value?.containerCode) {
+          needsRefresh.value = true;
+          destination.value = null;
+        }
+        throw new Error(result.eligibility.allowed ? '当前无可用库房目标地点' : result.eligibility.reason);
       }
-      // The query schema omits scanType: match returned identities, never guess from barcode prefixes.
-      const isVehicle = result.object.containerType === 'VEHICLE' && result.object.containerCode === code;
-      if (fromVehicleApplication && !isVehicle) throw new Error('返回的料车与本次缴库申请不一致，请核实后重新扫描');
-      const isLocation = result.origin.locationCode === code;
-      if (isVehicle === isLocation) throw new Error('扫描编码与返回对象无法唯一匹配，请核实接口数据');
-      const floors = new Map<string, string>(); const areas = new Map<string, string>(); const codes = new Set<string>();
-      for (const item of result.destinations) {
-        const location = item?.location;
-        if (!validLocation(location) || ![location.floorCode, location.floorName, location.areaCode, location.areaName].every(value => text(value)) ||
-            typeof item.recommended !== 'boolean' || codes.has(location.locationCode)) throw new Error('目标地点层级或候选信息不完整，请重新扫描');
-        const areaKey = JSON.stringify([location.floorCode, location.areaCode]);
-        if (floors.has(location.floorCode) && floors.get(location.floorCode) !== location.floorName || areas.has(areaKey) && areas.get(areaKey) !== location.areaName) throw new Error('目标地点层级信息不一致，请重新扫描');
-        floors.set(location.floorCode, location.floorName); areas.set(areaKey, location.areaName); codes.add(location.locationCode);
-      }
-      const recommended = result.destinations.filter((item) => item.recommended);
-      const fields: (keyof LocationCandidate)[] = ['locationCode', 'locationName', 'floorCode', 'floorName', 'areaCode', 'areaName'];
-      if (recommended.length !== 1 || !validLocation(result.recommendedDestination) || fields.some((key) => recommended[0].location[key] !== result.recommendedDestination[key])) {
+      if (!validLoad(result) || (result.requiresVehicleScan && result.boxes.length))
+        throw new Error('载具与关联料箱信息不一致，请重新扫描');
+      if (!result.destinations.length) throw new Error('当前无可用库房目标地点');
+      const recommended = result.destinations.filter(item => item.recommended);
+      if (recommended.length > 1 || (recommended.length === 1) !== !!result.recommendedDestination ||
+          (result.recommendedDestination && !sameDestination(recommended[0].location, result.recommendedDestination)))
         throw new Error('推荐目标地点与候选集合不一致，请重新扫描');
-      }
-      options.value = result; scanCode.value = code; scanType.value = isLocation ? 'LOCATION' : 'VEHICLE'; destination.value = recommended[0].location;
+
+      const previous = destination.value;
+      const retained = result.destinations.find(item => item.location.locationCode === previous?.locationCode)?.location;
+      // Apply the whole response together. A changed route must never inherit stale box rows or a snapshot.
+      scanType.value = !site && fromVehicleApplication ? 'VEHICLE' : 'LOCATION';
+      options.value = result;
+      destination.value = previous ? retained ?? null : needsRefresh.value ? null : recommended[0]?.location ?? null;
+      needsRefresh.value = false;
+      if (previous && !retained) notify('原目标地点已不可用，请重新选择', true);
     });
   }
-  function openChoice() { if (active && !disabled.value && candidates.value.length > 1) { notice.value = null; choosing.value = true; } }
+  async function refresh() {
+    if (needsRefresh.value && vehicle.value) await scan(vehicle.value.containerCode);
+  }
+  function openChoice() {
+    if (active && !disabled.value && !needsRefresh.value && candidates.value.length && (candidates.value.length > 1 || !destination.value)) {
+      notice.value = null;
+      choosing.value = true;
+    }
+  }
   function closeChoice() { if (active && !busy.value) choosing.value = false; }
   function choose(value: LocationCandidate) {
     if (!active || !choosing.value || busy.value) return;
-    const match = candidates.value.find((item) => item.locationCode === value.locationCode && item.floorCode === value.floorCode && item.areaCode === value.areaCode);
-    if (match) { if (match !== destination.value) attempt = null; destination.value = match; choosing.value = false; }
+    const match = candidates.value.find((item) => sameDestination(item, value));
+    if (match) { destination.value = match; choosing.value = false; }
   }
   async function openMaterials(boxCode: string) {
-    if (!active || disabled.value || !options.value?.boxes.some((box) => box.boxCode === boxCode)) return;
+    if (!active || disabled.value || !loadDetails.value?.boxes.some((box) => box.boxCode === boxCode)) return;
     await run(async (current) => {
       const result = await api.getMaterials(boxCode);
       if (!current()) return;
@@ -119,17 +147,26 @@ export function useWarehouseLogistics() {
   }
   function closeMaterials() { if (active && !busy.value) detail.value = null; }
   async function submit() {
-    if (!active || !canSubmit.value || !options.value || !destination.value) return;
+    if (!active || busy.value || !options.value || !vehicle.value || !scanCode.value || !destination.value ||
+        (!pending.value && !canSubmit.value)) return;
     const source = options.value;
-    const input: WarehouseLogisticsRequest = attempt || { requestId: requestId(), scanType: scanType.value, scanCode: scanCode.value,
-      object: { containerType: source.object.containerType, containerCode: source.object.containerCode },
-      version: source.object.version, destinationLocationCode: destination.value.locationCode };
-    attempt = input;
+    const input: WarehouseLogisticsRequest = pending.value || { requestId: requestId(), scanType: scanType.value, scanCode: scanCode.value,
+      object: { containerType: 'VEHICLE', containerCode: vehicle.value.containerCode },
+      version: vehicle.value.version, destinationLocationCode: destination.value.locationCode,
+      ...(source.bindingSnapshot ? { bindingSnapshot: source.bindingSnapshot } : {}) };
     await run(async (current) => {
       let result;
+      pending.value = input;
       try { result = await api.create(input); }
       catch (cause) {
-        if (attempt === input && cause instanceof ApiRequestError && cause.statusCode >= 400 && cause.statusCode < 500 && cause.statusCode !== 408) attempt = null;
+        if (current() && cause instanceof ApiRequestError && cause.statusCode >= 400 && cause.statusCode < 500 && cause.statusCode !== 408) {
+          pending.value = null;
+          if (cause.statusCode === 409) {
+            needsRefresh.value = true;
+            destination.value = null;
+            throw new Error(cause.message + '，请刷新后重新选择目标');
+          }
+        }
         throw cause;
       }
       if (!current()) return;
@@ -146,6 +183,6 @@ export function useWarehouseLogistics() {
       clear(); notify(`缴库物流任务创建成功，任务编号：${task.taskNo}（${task.statusName}）`);
     });
   }
-  return { options, scanCode, scanType, destination, candidates, detail, choosing, busy, disabled, canSubmit, notice,
-    notify, clear, pause, resume, dispose, scan, openChoice, closeChoice, choose, openMaterials, closeMaterials, submit };
+  return { options, origin, vehicle, loadDetails, hint, scanCode, scanType, destination, candidates, detail, choosing, busy, disabled, canSubmit, notice,
+    pending, needsRefresh, refresh, notify, clear, pause, resume, dispose, scan, openChoice, closeChoice, choose, openMaterials, closeMaterials, submit };
 }

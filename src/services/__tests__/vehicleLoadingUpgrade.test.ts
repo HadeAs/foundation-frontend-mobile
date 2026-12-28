@@ -10,7 +10,7 @@ const hooks = vi.hoisted(() => ({ show: [] as (() => void)[], hide: [] as (() =>
 vi.mock('@dcloudio/uni-app', () => ({ onShow: (fn: () => void) => hooks.show.push(fn), onHide: (fn: () => void) => hooks.hide.push(fn) }));
 const slot = (code = 'SLOT-1', vehicleCode = 'CAR-1'): VehicleSlot => ({ slotCode: code, version: 2,
   vehicle: { containerType: 'VEHICLE', containerCode: vehicleCode, version: 3 }, eligibility: { allowed: true } });
-const box = (code = 'BOX-1'): LoadingBox => ({ box: { containerType: 'BOX', containerCode: code, version: 4, contentState: 'LOADED', runtimeUsage: 'FIXTURE' }, eligibility: { allowed: true } });
+const box = (code = 'BOX-1'): LoadingBox => ({ box: { containerType: 'BOX', containerCode: code, version: 4, contentState: 'LOADED', runtimeUsage: 'FIXTURE', materialQuantity: 2, orderNos: ['0007', '7'] }, eligibility: { allowed: true } });
 type Receipt = Awaited<ReturnType<typeof api.load>>;
 const receipt = (requestId: string, affectedCount = 1): Receipt => ({ requestId, affectedCount, processedTime: '2026-10-12T07:00:00Z' });
 async function ready() {
@@ -22,6 +22,40 @@ beforeEach(() => { hooks.show.length = hooks.hide.length = 0; vi.stubGlobal('uni
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('vehicle loading 2026-10-12.1', () => {
+  it('只汇总已配对箱，订单跨箱去重、忽略空白、保留前导零，删除后重算', async () => {
+    const flow = await ready();
+    await flow.scan('SLOT-3');
+    expect(flow.completeCount.value).toBe(1);
+    expect(flow.pendingSummary.value).toEqual({ materialQuantity: 2, orderCount: 2 });
+    const next = box('BOX-2');
+    next.box.materialQuantity = 4; next.box.orderNos = [' 0007 ', '008', ' '];
+    vi.mocked(api.getBox).mockResolvedValueOnce(next);
+    await flow.scan('BOX-2');
+    expect(flow.pendingSummary.value).toEqual({ materialQuantity: 6, orderCount: 3 });
+    flow.remove('SLOT-1');
+    expect(flow.pendingSummary.value).toEqual({ materialQuantity: 4, orderCount: 2 });
+    flow.clear();
+    expect(flow.pendingSummary.value).toEqual({ materialQuantity: 0, orderCount: 0 });
+  });
+  it('空箱完成配对后计入待装箱数，不增加板件或订单数', async () => {
+    const flow = await ready(); await flow.scan('SLOT-3');
+    const next = box('BOX-2');
+    next.box.contentState = 'EMPTY'; next.box.materialQuantity = 0; next.box.orderNos = [];
+    vi.mocked(api.getBox).mockResolvedValueOnce(next);
+    await flow.scan('BOX-2');
+    expect(flow.completeCount.value).toBe(2);
+    expect(flow.pendingSummary.value).toEqual({ materialQuantity: 2, orderCount: 2 });
+  });
+  it('统计缺失时保留待补扫库位，不把板件数当作零', async () => {
+    const flow = await ready(); await flow.scan('SLOT-3');
+    const next = box('BOX-2'); Reflect.deleteProperty(next.box, 'orderNos');
+    vi.mocked(api.getBox).mockResolvedValueOnce(next);
+    await flow.scan('BOX-2');
+    expect(flow.notice.value?.text).toContain('板件数量或订单信息不完整');
+    expect(flow.canSubmit.value).toBe(false);
+    expect(flow.completeCount.value).toBe(1);
+    await flow.scan('BOX-2'); expect(flow.completeCount.value).toBe(2);
+  });
   it('keeps all pairs on an incomplete or partial completed receipt instead of reporting success', async () => {
     const flow = await ready();
     const load = vi.spyOn(api, 'load').mockImplementationOnce(async (_items, id) => receipt(id!, 0))
@@ -136,13 +170,13 @@ describe('vehicle loading 2026-10-12.1', () => {
       hooks.show.forEach(show => show()); wrapper.getComponent(ScanInput).vm.$emit('scan', 'SLOT-1'); await vi.dynamicImportSettled();
       expect(wrapper.findAll('.pair-list .info')).toHaveLength(4); expect(wrapper.text()).toContain('待扫描箱子');
       wrapper.getComponent(ScanInput).vm.$emit('scan', 'BOX-1'); await vi.dynamicImportSettled();
-      expect(wrapper.findAll('.pair-list .info')).toHaveLength(4); expect(wrapper.text()).toContain('已确认非空'); expect(wrapper.text()).toContain('待装载 1 对');
+      expect(wrapper.findAll('.pair-list .info')).toHaveLength(4); expect(wrapper.text()).toContain('已确认非空'); expect(wrapper.text()).toContain('本次待装 1 箱');
       await wrapper.get('.delete').trigger('tap'); expect(wrapper.find('.pair-list').exists()).toBe(false);
       wrapper.getComponent(ScanInput).vm.$emit('scan', 'SLOT-1'); await vi.dynamicImportSettled();
       hooks.hide.forEach(hide => hide()); hooks.show.forEach(show => show()); await wrapper.vm.$nextTick();
       expect(wrapper.get('.pair-list').text()).toContain('待扫描箱子');
       window.dispatchEvent(new CustomEvent('pda-scan', { detail: { value: 'BOX-1' } })); await vi.dynamicImportSettled();
-      expect(wrapper.text()).toContain('待装载 1 对'); expect(api.getSlot).toHaveBeenCalledTimes(2);
+      expect(wrapper.text()).toContain('本次待装 1 箱'); expect(api.getSlot).toHaveBeenCalledTimes(2);
     } finally { wrapper.unmount(); }
   });
 });

@@ -1,5 +1,6 @@
 import { request, requestId } from './nariRequest';
 import type { Binding, Eligibility, PackingBox } from './panelPacking';
+import type { BoxStatistics } from './pendingLoad';
 
 export interface Vehicle extends Omit<PackingBox, 'containerType'> { containerType: 'VEHICLE' }
 export interface VehicleSlot {
@@ -10,7 +11,7 @@ export interface VehicleSlot {
   eligibility: Eligibility;
 }
 export interface LoadingBox {
-  box: PackingBox;
+  box: PackingBox & BoxStatistics;
   loadedVehicleCode?: string;
   loadedSlotCode?: string;
   eligibility: Eligibility;

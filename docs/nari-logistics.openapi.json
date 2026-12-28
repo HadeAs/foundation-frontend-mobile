@@ -1,33 +1,35 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "南瑞物流 · 基座、PC、PDA 与第三方接口（完整候选）",
+    "title": "南瑞物流 · 基座、PC、PDA 与第三方接口（全量）",
     "version": "2.0.1",
-    "description": "2026-12-28 本地源码候选。393 项本系统运行接口，另含 6 项第三方出站协议。导入后请设置联调环境地址。新增范围待联合评审、冻结及部署。第三方接口保留独立地址和认证，勿使用物流系统令牌。",
-    "x-build-time": "2026-12-28T03:09:10.801Z",
-    "x-design-revision": "2026-12-28.local.1",
+    "description": "本系统 396 项运行接口及 6 项第三方出站契约。板件扫码确认转箱、缴库接收扫一箱带出整单已发布后端，独立前端待联调。沿用既有整合版 operationId，名称差异见 x-runtime-operation-id。",
+    "x-build-time": "2026-12-28T08:32:21.757478+00:00",
+    "x-design-revision": "2026-12-28.pdapair.1",
     "x-foundation-head": "b177be32969dfcd6b741d2568c3f3da9333fc65e",
     "x-source-worktree-dirty": true,
     "x-current-runtime": {
-      "source": "Spring Boot / frontend-runtime",
+      "source": "生产发布同源隔离集成测试采集 frontend-runtime，生产 JAR 校验一致，未逐项调用生产接口。",
       "mysql": "8.4",
       "foundation": "V18",
-      "business": "V103",
+      "business": "V106",
       "pairedApplicationImage": false,
-      "productionReverified": false
+      "productionReverified": false,
+      "previousRevision": "2026-12-28.receiving.1",
+      "backendImage": "foundation-backend:2.0.1-b177be32969d-pdapair-91f07ded63bb"
     },
     "x-contract-checkpoints": {
-      "requirements": "工作台及 PDA 需求和单屏原型已确认，斯坦德手动重试需求已确认。",
+      "requirements": "用户已确认空起点预览、补扫及重扫料车后重新筛选、楼层与功能区联动，后端在确认建单的同一事务处理绑定或换绑。既有未变更范围沿用历史确认记录。 已确认 PDA 扫码绑箱可在目标箱确认转移其他箱的单件板件。 已确认缴库接收扫一箱带出同一缴库申请全部箱。",
       "review": "本次增量待联合评审和现场验收。",
       "freeze": "增量未冻结，保留既有冻结范围。"
     },
     "x-operation-counts": {
       "foundation": 135,
       "nariCrud": 168,
-      "nariBusiness": 90,
-      "foundationHosted": 393,
+      "nariBusiness": 93,
+      "foundationHosted": 396,
       "vendorOutbound": 6,
-      "total": 399
+      "total": 402
     },
     "x-nullable-reference-normalization": [
       "nariVehicleDirectBindingsBind_DirectBoxBatchBindRequestItemsItem.expectedBinding",
@@ -18308,6 +18310,36 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/nariWarehouseLogisticsTasksCreate_CreateWarehouseLogisticsRequest"
+              },
+              "examples": {
+                "bound": {
+                  "value": {
+                    "requestId": "f15336c8-d8d9-4651-9057-0c4989ae3013",
+                    "scanType": "LOCATION",
+                    "scanCode": "L1",
+                    "object": {
+                      "containerType": "VEHICLE",
+                      "containerCode": "V1"
+                    },
+                    "version": 4,
+                    "destinationLocationCode": "L2"
+                  }
+                },
+                "afterVehicleScan": {
+                  "summary": "补扫后确认，快照用本次查询返回值替换",
+                  "value": {
+                    "requestId": "demo-wh-001",
+                    "scanType": "LOCATION",
+                    "scanCode": "L1",
+                    "object": {
+                      "containerType": "VEHICLE",
+                      "containerCode": "V1"
+                    },
+                    "version": 3,
+                    "destinationLocationCode": "L2",
+                    "bindingSnapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                }
               }
             }
           },
@@ -18335,7 +18367,7 @@
             }
           },
           "400": {
-            "description": "Bad Request",
+            "description": "按 message 显示具体处理方法。可能为未绑定起点、未确认有物、地标或上级已停用、工厂不一致、规格不允许或其他缴库资格不满足。已成功申请的整车无需重复提交申请。",
             "content": {
               "application/json": {
                 "schema": {
@@ -18363,6 +18395,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "版本、绑定或业务状态冲突。核对现场并重新扫码，不能自动覆盖。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
           }
         },
         "x-runtime-operation-id": "nariWarehouseLogisticsTasksCreate",
@@ -18372,8 +18414,9 @@
         "x-source-features": [
           "缴库发起"
         ],
-        "description": "2026-10-15.6当前实现：固定成功箱范围创建本地缴库运输；直接位置整车普通任务可经启用的斯坦德适配发送，完成回调原子核对当前装载与固定成功内容后结算，产生可接收事实。未自动登记／启用派送任务。\n\n### 当前实现（2026-10-15.1）\n状态：部分实现。\n\n冻结成功箱范围并创建本地 WAREHOUSE_DELIVERY QUEUED，防重复发车；不重复调用 SAP。\n\n前置与边界：整车所有箱成功且内容未变、当前对象版本和目标配置、任务编号规则；未发送／送达。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 缴库发起\n按员工确认的推荐或可选目标地点创建到库房的物流任务，返回创建结果及任务编号。\n\n只创建到库房的物流任务，不隐式重复向 SAP 申请缴库单。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n写入候选防重约定：requestId 标识一次业务意图，同一次网络重发复用 ID 和相同内容；同 ID 不同内容拒绝。该能力由当前项目业务层实现。操作者/时间由服务端确定。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "x-pda-workflow": "preview-confirm-task",
+        "description": "确认时只提交本接口，object 仅取 containerType 和 containerCode，version 取最新 object.version。补扫或重扫后必须原样透传 bindingSnapshot。后端核对关系及预占，同一事务校正车位和建单，失败回滚。超时按原 requestId 和原请求体核实。起点扫码传 scanType=LOCATION，scanCode 为起点位置码。\n\n每次独立写入生成新的 requestId，结果不明时使用相同请求号和原报文重试。示例版本仅供说明。 后端加锁复核所选目标。冲突返回 409，不建单、不自动改派，请刷新后重新选择。"
       }
     },
     "/api/v1/business/nari-logistics/warehouse-applications/submit": {
@@ -18459,8 +18502,8 @@
           "note": "内部检查点不等于已暴露响应字段；不得依赖中文message判别恢复动作。"
         },
         "x-receiving-timing-revision": "2026-11-18.receiving-wms.1",
-        "description": "2026-11-18已确认：所有通过缴库申请的箱／载具，在MES完工校验、SAP申请及本地成功记录完成后返回，申请阶段不写WMS。新成功回执wmsPendingCreated=false仍表示缴库申请成功；WMS待上架改在三楼POST /receiving/confirm时生成。旧已完成请求原样回放，历史true保留；SAP成功或旧WMS明确失败检查点只补本地并延后WMS，旧WMS已成功仅补本地并保留true。SAP部分／未知及旧WMS发送中／未知不得重新发送。requestId与完整Body、操作人绑定，不能更换ID重复申请同批内容。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "2026-11-18已确认：所有通过缴库申请的箱／载具，在MES完工校验、SAP申请及本地成功记录完成后返回，申请阶段不写WMS。新成功回执wmsPendingCreated=false仍表示缴库申请成功；WMS待上架改在三楼POST /receiving/confirm时生成。旧已完成请求原样回放，历史true保留；SAP成功或旧WMS明确失败检查点只补本地并延后WMS，旧WMS已成功仅补本地并保留true。SAP部分／未知及旧WMS发送中／未知不得重新发送。requestId与完整Body、操作人绑定，不能更换ID重复申请同批内容。"
       }
     },
     "/api/v1/business/nari-logistics/warehouse-applications/batch-submit": {
@@ -18605,8 +18648,8 @@
           }
         },
         "x-runtime-operation-id": "nariVehicleDirectBindingsUnbindSelected",
-        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n按关系与箱版本解绑所选 DIRECT 关系，保留历史并同步箱／车版本。\n\n前置与边界：无未结算任务及预占，料车版本和所选绑定快照。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n页面使用：常规作业 → 料箱解绑。用户勾选或扫码选中料箱后，点击解绑提交。\n\n解除所选料箱与当前车的绑定，其他料箱保持原样。\n\n服务端复核查询后版本、状态、关系、组合资格及权限，一项失败整批不写入，返回明确对象及可展示原因。仅变更直接关系，保留容器、板件、位置、库位装载及操作历史，不执行运输或卸车。直接关系和库位装载必须共用互斥控制，不能仅靠前端检查；更新目标/旧料车及相关箱聚合版本。操作者和时间由服务端确定。同 requestId/同内容网络重发复用首次结果，不重复写入；同 ID 不同内容返回 409。已明确失败后重新查询并确认属于新提交。所选关系必须仍属于当前车；任一项发生变化整批拒绝。\n若历史异常导致同一箱同时存在直接关系和库位装载，拒绝本次操作并提示数据冲突，不隐式清理任何另一类关系。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n按关系与箱版本解绑所选 DIRECT 关系，保留历史并同步箱／车版本。\n\n前置与边界：无未结算任务及预占，料车版本和所选绑定快照。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n页面使用：常规作业 → 料箱解绑。用户勾选或扫码选中料箱后，点击解绑提交。\n\n解除所选料箱与当前车的绑定，其他料箱保持原样。\n\n服务端复核查询后版本、状态、关系、组合资格及权限，一项失败整批不写入，返回明确对象及可展示原因。仅变更直接关系，保留容器、板件、位置、库位装载及操作历史，不执行运输或卸车。直接关系和库位装载必须共用互斥控制，不能仅靠前端检查；更新目标/旧料车及相关箱聚合版本。操作者和时间由服务端确定。同 requestId/同内容网络重发复用首次结果，不重复写入；同 ID 不同内容返回 409。已明确失败后重新查询并确认属于新提交。所选关系必须仍属于当前车；任一项发生变化整批拒绝。\n若历史异常导致同一箱同时存在直接关系和库位装载，拒绝本次操作并提示数据冲突，不隐式清理任何另一类关系。"
       }
     },
     "/api/v1/business/nari-logistics/vehicles/direct-bindings/unbind-all": {
@@ -18679,8 +18722,8 @@
           }
         },
         "x-runtime-operation-id": "nariVehicleDirectBindingsUnbindAll",
-        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n一键关闭无位车当前全部 DIRECT 关系，逻辑解绑后的空车状态保持 UNKNOWN。\n\n前置与边界：当前料车版本、可变更关系；无板件列表不等于实物空载。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n页面使用：常规作业 → 料箱解绑，用户确认后解绑全部料箱；常规作业 → 料箱绑车，已有绑定时用户选择一键解绑也复用此接口。\n\n解除当前车与全部料箱的绑定，返回最新车版本，方便继续绑箱。\n\n服务端复核查询后版本、状态、关系、组合资格及权限，一项失败整批不写入，返回明确对象及可展示原因。仅变更直接关系，保留容器、板件、位置、库位装载及操作历史，不执行运输或卸车。直接关系和库位装载必须共用互斥控制，不能仅靠前端检查；更新目标/旧料车及相关箱聚合版本。操作者和时间由服务端确定。同 requestId/同内容网络重发复用首次结果，不重复写入；同 ID 不同内容返回 409。已明确失败后重新查询并确认属于新提交。处理当前车全部直接关系，不提交勾选项。通过 vehicleVersion 复核整个查询快照，直接关系集合变化时整批拒绝。成功返回最新料车版本供继续绑箱。\n若历史异常导致同一箱同时存在直接关系和库位装载，拒绝本次操作并提示数据冲突，不隐式清理任何另一类关系。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n一键关闭无位车当前全部 DIRECT 关系，逻辑解绑后的空车状态保持 UNKNOWN。\n\n前置与边界：当前料车版本、可变更关系；无板件列表不等于实物空载。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n页面使用：常规作业 → 料箱解绑，用户确认后解绑全部料箱；常规作业 → 料箱绑车，已有绑定时用户选择一键解绑也复用此接口。\n\n解除当前车与全部料箱的绑定，返回最新车版本，方便继续绑箱。\n\n服务端复核查询后版本、状态、关系、组合资格及权限，一项失败整批不写入，返回明确对象及可展示原因。仅变更直接关系，保留容器、板件、位置、库位装载及操作历史，不执行运输或卸车。直接关系和库位装载必须共用互斥控制，不能仅靠前端检查；更新目标/旧料车及相关箱聚合版本。操作者和时间由服务端确定。同 requestId/同内容网络重发复用首次结果，不重复写入；同 ID 不同内容返回 409。已明确失败后重新查询并确认属于新提交。处理当前车全部直接关系，不提交勾选项。通过 vehicleVersion 复核整个查询快照，直接关系集合变化时整批拒绝。成功返回最新料车版本供继续绑箱。\n若历史异常导致同一箱同时存在直接关系和库位装载，拒绝本次操作并提示数据冲突，不隐式清理任何另一类关系。"
       }
     },
     "/api/v1/business/nari-logistics/vehicles/direct-bindings/bind": {
@@ -18753,8 +18796,8 @@
           }
         },
         "x-runtime-operation-id": "nariVehicleDirectBindingsBind",
-        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n批量建立 DIRECT 或确认换车，核对旧关系身份／版本、新车及箱版本，保留旧关系历史。\n\n前置与边界：首次绑定 expectedBinding=null 且 confirmRebind=false；换车必须回传快照并确认；不另加旧车整体版本。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n页面使用：常规作业 → 料箱绑车。用户点击确认绑车后提交本次新增或已确认换车的料箱。\n\n把本次选中的料箱绑到当前车上；原来绑在其他车上的料箱，须经用户确认后换车。\n\n服务端复核查询后版本、状态、关系、组合资格及权限，一项失败整批不写入，返回明确对象及可展示原因。仅变更直接关系，保留容器、板件、位置、库位装载及操作历史，不执行运输或卸车。直接关系和库位装载必须共用互斥控制，不能仅靠前端检查；更新目标/旧料车及相关箱聚合版本。操作者和时间由服务端确定。同 requestId/同内容网络重发复用首次结果，不重复写入；同 ID 不同内容返回 409。已明确失败后重新查询并确认属于新提交。仅处理本次待绑定项。expectedBinding=null 必须仍无直接关系；非 null 必须完全匹配当前旧关系、所属车及版本，且 confirmRebind=true。已绑定目标车的项拒绝，不静默跳过。原子解除旧直接关系并建立目标关系。\n若历史异常导致同一箱同时存在直接关系和库位装载，拒绝本次操作并提示数据冲突，不隐式清理任何另一类关系。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n批量建立 DIRECT 或确认换车，核对旧关系身份／版本、新车及箱版本，保留旧关系历史。\n\n前置与边界：首次绑定 expectedBinding=null 且 confirmRebind=false；换车必须回传快照并确认；不另加旧车整体版本。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n页面使用：常规作业 → 料箱绑车。用户点击确认绑车后提交本次新增或已确认换车的料箱。\n\n把本次选中的料箱绑到当前车上；原来绑在其他车上的料箱，须经用户确认后换车。\n\n服务端复核查询后版本、状态、关系、组合资格及权限，一项失败整批不写入，返回明确对象及可展示原因。仅变更直接关系，保留容器、板件、位置、库位装载及操作历史，不执行运输或卸车。直接关系和库位装载必须共用互斥控制，不能仅靠前端检查；更新目标/旧料车及相关箱聚合版本。操作者和时间由服务端确定。同 requestId/同内容网络重发复用首次结果，不重复写入；同 ID 不同内容返回 409。已明确失败后重新查询并确认属于新提交。仅处理本次待绑定项。expectedBinding=null 必须仍无直接关系；非 null 必须完全匹配当前旧关系、所属车及版本，且 confirmRebind=true。已绑定目标车的项拒绝，不静默跳过。原子解除旧直接关系并建立目标关系。\n若历史异常导致同一箱同时存在直接关系和库位装载，拒绝本次操作并提示数据冲突，不隐式清理任何另一类关系。"
       }
     },
     "/api/v1/business/nari-logistics/traffic/areas/{areaCode}/release": {
@@ -18843,8 +18886,8 @@
         "x-source-features": [
           "交通管制"
         ],
-        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n允许确认后释放人工锁或两厂商已有占用，保留原占用依据；旧请求重发不解除新占用。\n\n前置与边界：当前 version，前端先明确确认；不取消运输任务、不把控制释放当作车辆已离开。\n\n前端必须让人员明确确认释放，可强制释放已记录的 HIKVISION／STANDARD 车辆占用。请求只提交现有 requestId 与 version；保留原占用来源／身份审计，不主动通知调度、不取消运输、不宣称车辆已离开。重复请求只重放原回执；下一操作先刷新版本。\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 交通管制\n对当前占用区域执行释放，返回更新后的状态与操作信息。\n\n释放前再次校验当前状态与版本。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n写入候选防重约定：requestId 标识一次业务意图，同一次网络重发复用 ID 和相同内容；同 ID 不同内容拒绝。该能力由当前项目业务层实现。操作者/时间由服务端确定。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n允许确认后释放人工锁或两厂商已有占用，保留原占用依据；旧请求重发不解除新占用。\n\n前置与边界：当前 version，前端先明确确认；不取消运输任务、不把控制释放当作车辆已离开。\n\n前端必须让人员明确确认释放，可强制释放已记录的 HIKVISION／STANDARD 车辆占用。请求只提交现有 requestId 与 version；保留原占用来源／身份审计，不主动通知调度、不取消运输、不宣称车辆已离开。重复请求只重放原回执；下一操作先刷新版本。\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 交通管制\n对当前占用区域执行释放，返回更新后的状态与操作信息。\n\n释放前再次校验当前状态与版本。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n写入候选防重约定：requestId 标识一次业务意图，同一次网络重发复用 ID 和相同内容；同 ID 不同内容拒绝。该能力由当前项目业务层实现。操作者/时间由服务端确定。"
       }
     },
     "/api/v1/business/nari-logistics/traffic/areas/{areaCode}/lock": {
@@ -18933,8 +18976,8 @@
         "x-source-features": [
           "交通管制"
         ],
-        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\nFREE 才能人工锁定，写 PDA 来源及新 occupancyKey、操作人／时间和新版本。\n\n前置与边界：交管区域启用、当前 version；仅本地控制状态，厂商申请尚未接通。\n\n仅 FREE 且启用区域可锁定。requestId 重试只重放原回执，不重复锁定；回执版本可能已过期，后续操作前重新查询。\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 交通管制\n对当前空闲区域执行锁定，返回更新后的状态与操作信息。\n\n锁定前再次校验当前状态与版本。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n写入候选防重约定：requestId 标识一次业务意图，同一次网络重发复用 ID 和相同内容；同 ID 不同内容拒绝。该能力由当前项目业务层实现。操作者/时间由服务端确定。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\nFREE 才能人工锁定，写 PDA 来源及新 occupancyKey、操作人／时间和新版本。\n\n前置与边界：交管区域启用、当前 version；仅本地控制状态，厂商申请尚未接通。\n\n仅 FREE 且启用区域可锁定。requestId 重试只重放原回执，不重复锁定；回执版本可能已过期，后续操作前重新查询。\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 交通管制\n对当前空闲区域执行锁定，返回更新后的状态与操作信息。\n\n锁定前再次校验当前状态与版本。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n写入候选防重约定：requestId 标识一次业务意图，同一次网络重发复用 ID 和相同内容；同 ID 不同内容拒绝。该能力由当前项目业务层实现。操作者/时间由服务端确定。"
       }
     },
     "/api/v1/business/nari-logistics/shipping/submit": {
@@ -19020,8 +19063,8 @@
           "note": "内部检查点不等于已暴露响应字段；不得依赖中文message判别恢复动作。"
         },
         "x-behavior-revision": "2026-10-29.2",
-        "description": "### 当前编号规则（2026-11-17，用户已确认）\n新建单据由后端读取 nari.numbering.shipping-rule 独立每日取号，格式 FHDyyyyMMdd-000001。原有编号及原requestId回放保留，不重新取号；缺少本项配置时拒绝，不回退旧共享规则。前端不提交规则编码。以下历史编号配置说明由本节替代，其他业务与防重约定保持。\n\n2026-10-29.2用户确认：库房发货同箱允许多个L单及不同物料、批次、订单；按实际逐板明细返回和重建，不要求箱级三项同质。箱级每项摘要仅在该属性全箱唯一时填写，多值置空，数量按去重后的实际板件计算。原始WMS三列快照保留全部L单及重复行，清理前仍复核原始多重集。相同板件跨箱或不同lCode的来源冲突、坏码、范围外绑定、版本及任务保护继续拒绝。查询不写入／不清理；本轮仅源码及隔离测试，未对真实WMS执行提交或清理。\n\n2026-10-19核对：没有按原发货UUID查询处理状态／执行人工恢复的PDA接口。对象查询展示当前箱范围和WMS来源，不能作为原发货请求的终态证明。后台未决巡检只读，不解锁、不补发、不制造成功。\nLES换绑成功后WMS明确未写入或回滚：内部FAILED；原UUID＋完整原请求（包括旧version）仅重试原WMS清理，复核LES范围和原始远端多重集，不重新换绑。来源变更整批不删，保留LES重建和保护，原请求不采用新的WMS内容，缺少人工解决入口。\n远端提交未知或本地结果保存中断可能保持UNKNOWN／SENDING，禁止重删；成功且本地结果持久化后才返回／回放原发货回执，才可按canCreateLogisticsTask决定后续独立建运输任务。\n目前未配置南瑞业务回执的自动过期清理，不等于承诺永久可重放；归档、删除、缺失或损坏没有自动恢复／过期解锁协议。不得因等候时长、404或普通对象查询换新UUID。重放保留期限及人工核实完成后如何恢复原回执仍待设计，不借用基座异步文件保留天数。\n远端在同一事务复核原箱码＋lCode＋板件码完整多重集（保留重复次数），再对mes_material_records按boxCode整批DELETE，无status／lCode删除条件，不表述为仅删当前物流申请。\n\n既有正常流程及校验：\n当前实现（2026-10-15.4）：正常提交已实现，UNKNOWN／中断和来源变更的人工核查恢复待补，因此标PARTIAL。复核scanType／scanCode对应对象、最新容器version及完整箱范围，从mes_material_records按箱码读取真实板件与lCode；先完整校验，后在短LES事务关闭所选箱旧有效关系并保留历史，按实际逐码重建、更新摘要及箱／父车聚合版本。板件仍绑定在所选范围之外的箱时拒绝，不自动解绑范围外板件。\n\n本地内容与发送依据提交后，独立WMS事务锁定并复核箱码＋lCode＋板件码的完整原始多重集，按DELETE FROM mes_material_records WHERE boxCode=?整批删除，不加status。目标须InnoDB且允许读取引擎元数据。若读取后来源变化，整批不删并保留LES重建结果等待核查。\n\n明确清理失败时保留原requestId及完整原请求（包括旧version）重试，仅补做清理，不重新取号、换绑或使用新WMS内容；不可用新requestId重做。SENDING／UNKNOWN阻止重删，人工恢复入口待补。成功同请求回放原回执；本地结果保存失败可停SENDING，也不能自动重删。WMS清理未明确完成期间，相关箱／父车及结构配置受保护。\n\nshippingNo复用基座操作编码规则；本接口不创建物流任务。成功后仅有可信斯坦德停车起点的料车canCreateLogisticsTask=true，可带shippingNo走既有物流创建接口；该接口复核发料成功及固定聚合版本，仍只建QUEUED，不代表调度已受理。箱场景后续人工绑车及独立运输继续使用原功能。\n\n全部约定步骤成功才200/code=0。503可能已经完成LES重建，不能当成整体回滚；前端保留原请求用于安全重试。运行接口只检查登录；本次未联合冻结／部署或现场联调。\n\n编号边界（2026-10-20.1）：shippingNo 是业务单据编号，仍由后端读取 nari.numbering.operation-rule 对应的启用规则生成；前端不提交编码规则。此参数不再用于普通操作回执。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 当前编号规则（2026-11-17，用户已确认）\n新建单据由后端读取 nari.numbering.shipping-rule 独立每日取号，格式 FHDyyyyMMdd-000001。原有编号及原requestId回放保留，不重新取号；缺少本项配置时拒绝，不回退旧共享规则。前端不提交规则编码。以下历史编号配置说明由本节替代，其他业务与防重约定保持。\n\n2026-10-29.2用户确认：库房发货同箱允许多个L单及不同物料、批次、订单；按实际逐板明细返回和重建，不要求箱级三项同质。箱级每项摘要仅在该属性全箱唯一时填写，多值置空，数量按去重后的实际板件计算。原始WMS三列快照保留全部L单及重复行，清理前仍复核原始多重集。相同板件跨箱或不同lCode的来源冲突、坏码、版本变化或业务保护冲突继续拒绝。2026-12-28 起以 WMS 本次逐码分拣为准。查询检查原箱保护并提示箱号和数量，提交复核后仅迁移命中板件，保留原箱其余明细和绑定历史。查询不写入／不清理；本轮仅源码及隔离测试，未对真实WMS执行提交或清理。\n\n2026-10-19核对：没有按原发货UUID查询处理状态／执行人工恢复的PDA接口。对象查询展示当前箱范围和WMS来源，不能作为原发货请求的终态证明。后台未决巡检只读，不解锁、不补发、不制造成功。\nLES换绑成功后WMS明确未写入或回滚：内部FAILED；原UUID＋完整原请求（包括旧version）仅重试原WMS清理，复核LES范围和原始远端多重集，不重新换绑。来源变更整批不删，保留LES重建和保护，原请求不采用新的WMS内容，缺少人工解决入口。\n远端提交未知或本地结果保存中断可能保持UNKNOWN／SENDING，禁止重删；成功且本地结果持久化后才返回／回放原发货回执，才可按canCreateLogisticsTask决定后续独立建运输任务。\n目前未配置南瑞业务回执的自动过期清理，不等于承诺永久可重放；归档、删除、缺失或损坏没有自动恢复／过期解锁协议。不得因等候时长、404或普通对象查询换新UUID。重放保留期限及人工核实完成后如何恢复原回执仍待设计，不借用基座异步文件保留天数。\n远端在同一事务复核原箱码＋lCode＋板件码完整多重集（保留重复次数），再对mes_material_records按boxCode整批DELETE，无status／lCode删除条件，不表述为仅删当前物流申请。\n\n既有正常流程及校验：\n当前实现（2026-10-15.4）：正常提交已实现，UNKNOWN／中断和来源变更的人工核查恢复待补，因此标PARTIAL。复核scanType／scanCode对应对象、最新容器version及完整箱范围，从mes_material_records按箱码读取真实板件与lCode；先完整校验，后在短LES事务关闭所选箱旧有效关系并保留历史，按实际逐码重建、更新摘要及箱／父车聚合版本。同厂原箱的有效逐码关系在保护校验通过后自动关闭并留史，按 WMS 分拣重建。原箱其他板件、箱车关系及实物状态保留，WMS 清理范围不扩大。\n\n本地内容与发送依据提交后，独立WMS事务锁定并复核箱码＋lCode＋板件码的完整原始多重集，按DELETE FROM mes_material_records WHERE boxCode=?整批删除，不加status。目标须InnoDB且允许读取引擎元数据。若读取后来源变化，整批不删并保留LES重建结果等待核查。\n\n明确清理失败时保留原requestId及完整原请求（包括旧version）重试，仅补做清理，不重新取号、换绑或使用新WMS内容；不可用新requestId重做。SENDING／UNKNOWN阻止重删，人工恢复入口待补。成功同请求回放原回执；本地结果保存失败可停SENDING，也不能自动重删。WMS清理未明确完成期间，相关箱／父车及结构配置受保护。\n\nshippingNo复用基座操作编码规则；本接口不创建物流任务。成功后仅有可信斯坦德停车起点的料车canCreateLogisticsTask=true，可带shippingNo走既有物流创建接口；该接口复核发料成功及固定聚合版本，仍只建QUEUED，不代表调度已受理。箱场景后续人工绑车及独立运输继续使用原功能。\n\n全部约定步骤成功才200/code=0。503可能已经完成LES重建，不能当成整体回滚；前端保留原请求用于安全重试。运行接口只检查登录；本次未联合冻结／部署或现场联调。\n\n编号边界（2026-10-20.1）：shippingNo 是业务单据编号，仍由后端读取 nari.numbering.operation-rule 对应的启用规则生成；前端不提交编码规则。此参数不再用于普通操作回执。"
       }
     },
     "/api/v1/business/nari-logistics/receiving/not-shelving": {
@@ -19262,8 +19305,8 @@
           "runtimeShapeChanged": false,
           "uiReviewStatus": "PENDING_FRONTEND_REVIEW"
         },
-        "description": "接收成功后，前端弹窗确认车与地标解绑。箱车卸载继续在原接收事务处理。\n\n此前阶段描述\n2026-11-19已确认：单箱或整车缴库成功即进入待接收清单，允许人员直接确认，不依赖运输任务。按原成功箱范围、当前内容及版本校验；任务/预占/未知保护保持。直接入口用applicationId；显式taskId旧入口兼容。独立App须适配，尚未部署。\n\n2026-11-19用户更正：WMS mes_material_list.lCode使用已保存的SAP凭证号（SAP成功响应applicationCode / sapDocumentNos），不使用物流applicationNo/JKSQ。每个申请须有唯一可确定的凭证；多张不同凭证且无物料对应关系时，在WMS写入前拒绝，不按响应顺序猜测。versionNo及其他字段本轮不变。源码已修复，生产镜像尚未更新；用户已取消WMS验证及历史记录修改，本次仅交付源码修复。\n2026-11-19不予上架增量：成功内容已不予上架时拒绝再次接收，不调用WMS；新旧applicationId/taskId入口共用关闭范围及并发保护。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "接收成功后，前端弹窗确认车与地标解绑。箱车卸载继续在原接收事务处理。\n\n此前阶段描述\n2026-11-19已确认：单箱或整车缴库成功即进入待接收清单，允许人员直接确认，不依赖运输任务。按原成功箱范围、当前内容及版本校验；任务/预占/未知保护保持。直接入口用applicationId；显式taskId旧入口兼容。独立App须适配，尚未部署。\n\n2026-11-19用户更正：WMS mes_material_list.lCode使用已保存的SAP凭证号（SAP成功响应applicationCode / sapDocumentNos），不使用物流applicationNo/JKSQ。每个申请须有唯一可确定的凭证；多张不同凭证且无物料对应关系时，在WMS写入前拒绝，不按响应顺序猜测。versionNo及其他字段本轮不变。源码已修复，生产镜像尚未更新；用户已取消WMS验证及历史记录修改，本次仅交付源码修复。\n2026-11-19不予上架增量：成功内容已不予上架时拒绝再次接收，不调用WMS；新旧applicationId/taskId入口共用关闭范围及并发保护。"
       }
     },
     "/api/v1/business/nari-logistics/receiving/confirm-vehicle-release": {
@@ -19439,8 +19482,8 @@
           "runtimeShapeChanged": false,
           "uiReviewStatus": "PENDING_FRONTEND_REVIEW"
         },
-        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n2026-10-19核对：当前未提供按原UUID查询清理处理状态的PDA契约；receiving/tasks可核对原任务最新版本和接收信息，不能证明某次清理已回滚／已完成，不能用其接收状态或版本增量推断清理状态。\n配置在stage登记前不可用：没有清理操作／远端删除；已登记后明确尚未写入或已回滚：内部FAILED、HTTP503/code500/data=null，原UUID重放仍失败；有可信后端核实依据才可刷新后新UUID。SENDING／UNKNOWN：原请求重试返回409并阻止再次删除，不因等待超时自动解锁。当前响应不能机器区分以上503分支，前端保留原UUID和完整旧版本请求的暂行做法正确。\n成功原UUID回放原OperationReceipt；整车跳过已CLEARED箱，剩余范围原子执行；零远端匹配行也可完成，affectedCount是完成的箱数。清理失败／成功后重新查询原taskId＋对象取得任务最新version，不能修改未决原请求中的旧version。\n远端实际谓词为mes_material_list的boxCode=? AND status=100，没有lCode条件，可能删除同箱其他申请100行；LES固定范围只限制选中哪些箱。已有更新的本地有效缴库成功箱记录时阻止旧任务清理，不能保证所有外部新增申请都能被本地识别。人工UNKNOWN恢复入口待补。\n\n既有正常流程及校验：\n当前实现（2026-10-15.3）：部分实现。固定已结算库房送达任务、最新version和BOX／VEHICLE范围；短本地事务登记SENDING，独立WMS事务按boxCode＋status=100删除并保存结果；同成功请求回放，不改LES绑箱。\n\n需独立WMS加密配置、兼容专有驱动、InnoDB表及引擎元数据读取权限。明确失败可刷新后新requestId重试；UNKNOWN／SENDING禁止重删，人工核查恢复入口待补。\n\n删除谓词沿客户明确选择：仅箱码＋100，不附加lCode，可能删除同箱其他申请的100行；固定LES送达身份不表示远端按lCode隔离。无需先接收；整车跳过已CLEARED箱，对剩余范围整批原子执行。旧箱已有更新缴库成功记录则拒绝。保留实际删行的18列证据，超限在远端写入前拒绝。\n\naffectedCount为本次完成清理的箱数，原始远端删行数另记操作记录；零匹配行可成功，不表示已清点。登记及保存结果会推进任务版本，成功／失败后必须重新查询任务取得最新version。本接口保持原OperationReceipt，不增加版本字段。\n\n认证：只检查登录；角色菜单控制前端页面和路由。无真实专有驱动联调、旧修订当时无配套新镜像（本次已另附同运行时候选镜像）、未联合冻结。\n\n### 2026-11-18 收货入口复用\n保持原3楼独立清理入口和资格；4楼复用页面不得显示或调用此动作，入库成功不触发WMS清理。本次不改变请求结构或原清理条件。\n对接说明：业务说明/物料接收入口复用与前端对接.md。本次仅说明调整，无新增运行参数或DTO。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n2026-10-19核对：当前未提供按原UUID查询清理处理状态的PDA契约；receiving/tasks可核对原任务最新版本和接收信息，不能证明某次清理已回滚／已完成，不能用其接收状态或版本增量推断清理状态。\n配置在stage登记前不可用：没有清理操作／远端删除；已登记后明确尚未写入或已回滚：内部FAILED、HTTP503/code500/data=null，原UUID重放仍失败；有可信后端核实依据才可刷新后新UUID。SENDING／UNKNOWN：原请求重试返回409并阻止再次删除，不因等待超时自动解锁。当前响应不能机器区分以上503分支，前端保留原UUID和完整旧版本请求的暂行做法正确。\n成功原UUID回放原OperationReceipt；整车跳过已CLEARED箱，剩余范围原子执行；零远端匹配行也可完成，affectedCount是完成的箱数。清理失败／成功后重新查询原taskId＋对象取得任务最新version，不能修改未决原请求中的旧version。\n远端实际谓词为mes_material_list的boxCode=? AND status=100，没有lCode条件，可能删除同箱其他申请100行；LES固定范围只限制选中哪些箱。已有更新的本地有效缴库成功箱记录时阻止旧任务清理，不能保证所有外部新增申请都能被本地识别。人工UNKNOWN恢复入口待补。\n\n既有正常流程及校验：\n当前实现（2026-10-15.3）：部分实现。固定已结算库房送达任务、最新version和BOX／VEHICLE范围；短本地事务登记SENDING，独立WMS事务按boxCode＋status=100删除并保存结果；同成功请求回放，不改LES绑箱。\n\n需独立WMS加密配置、兼容专有驱动、InnoDB表及引擎元数据读取权限。明确失败可刷新后新requestId重试；UNKNOWN／SENDING禁止重删，人工核查恢复入口待补。\n\n删除谓词沿客户明确选择：仅箱码＋100，不附加lCode，可能删除同箱其他申请的100行；固定LES送达身份不表示远端按lCode隔离。无需先接收；整车跳过已CLEARED箱，对剩余范围整批原子执行。旧箱已有更新缴库成功记录则拒绝。保留实际删行的18列证据，超限在远端写入前拒绝。\n\naffectedCount为本次完成清理的箱数，原始远端删行数另记操作记录；零匹配行可成功，不表示已清点。登记及保存结果会推进任务版本，成功／失败后必须重新查询任务取得最新version。本接口保持原OperationReceipt，不增加版本字段。\n\n认证：只检查登录；角色菜单控制前端页面和路由。无真实专有驱动联调、旧修订当时无配套新镜像（本次已另附同运行时候选镜像）、未联合冻结。\n\n### 2026-11-18 收货入口复用\n保持原3楼独立清理入口和资格；4楼复用页面不得显示或调用此动作，入库成功不触发WMS清理。本次不改变请求结构或原清理条件。\n对接说明：业务说明/物料接收入口复用与前端对接.md。本次仅说明调整，无新增运行参数或DTO。"
       }
     },
     "/api/v1/business/nari-logistics/panels/joint-candidates/query": {
@@ -19519,8 +19562,8 @@
         "x-source-features": [
           "板件扫码绑箱"
         ],
-        "description": "### 当前实现（2026-10-15.2）\n只读查询；仅 pendingPanelCodes 为输入，不传箱码。输入为空时不访问 MES，返回 candidates=[]。非空通过独立 MES JDBC 执行一次参数化关联查询：t_b_order_product 的相同 PANEL_GROUP_ID＋ORDER_NO、组号不为 -1；t_p_material.material_id 按完整 BAR_CODE 关联取得可选名称。\n\n返回全部真实成员，按板件唯一码去重升序；前 9 位解析物料、[12,18) 解析批次、[25,33) 解析 SAP 订单，保留前导零。同一 MES 组＋订单内必须同物料／批次／SAP 订单；不同来源组分别校验。名称缺失省略；冲突记录、无效成员、名称超长、连接或查询失败整体失败，不给部分候选、不按属性虚构成员。\n\n本地有效绑箱关系批量查询，已绑定板件返回 currentBoxCode 及 eligibility.allowed=false。这里仅判断板件自身资格，不包含目标箱资格；查询不写绑定或操作记录，最终绑箱仍重新校验箱、板件及版本。前端与当前待绑定列表按 panelCode 去重，丢弃已过期响应，不因母码额外加 1。\n\n当前前置：nari.mes.enabled 默认 false；须提供专有 NdsDriver 的兼容运行依赖及独立 URL／账号密码，未启用或缺配置返回 HTTP 503。客户提供历史 2024／2022 驱动，2024 版本仅完成 Java 25 隔离加载检查，尚未验证真实连接与加密；不能把普通 MySQL 测试当作专有协议验收。2026-10-15.3已复用系统参数nari.jdbc.mes保存独立JSON配置，密码为AES-256-GCM密文、密钥在运行环境；无新表或页面。数据库参数优先，旧MES环境变量仅兼容无数据库配置的情况，配置无效时不回退。\n\n全量查询不分页、不截断；无匹配组正常返回空集合，来源失败返回失败。前端仅在完整成功后处理候选；超过绑箱提交上限应提示，不部分加入或自动拆批。运行接口只检查登录，角色控制前端页面和路由。请求、成功响应和现有错误体结构保持；本次仍为未联合冻结候选。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 当前实现（2026-10-15.2）\n只读查询；仅 pendingPanelCodes 为输入，不传箱码。输入为空时不访问 MES，返回 candidates=[]。非空通过独立 MES JDBC 执行一次参数化关联查询：t_b_order_product 的相同 PANEL_GROUP_ID＋ORDER_NO、组号不为 -1；t_p_material.material_id 按完整 BAR_CODE 关联取得可选名称。\n\n返回全部真实成员，按板件唯一码去重升序；前 9 位解析物料、[12,18) 解析批次、[25,33) 解析 SAP 订单，保留前导零。同一 MES 组＋订单内必须同物料／批次／SAP 订单；不同来源组分别校验。名称缺失省略；冲突记录、无效成员、名称超长、连接或查询失败整体失败，不给部分候选、不按属性虚构成员。\n\n本地有效绑箱关系批量查询，已绑定板件返回 currentBoxCode 及 eligibility.allowed=false。这里仅判断板件自身资格，不包含目标箱资格；查询不写绑定或操作记录，最终绑箱仍重新校验箱、板件及版本。前端与当前待绑定列表按 panelCode 去重，丢弃已过期响应，不因母码额外加 1。\n\n当前前置：nari.mes.enabled 默认 false；须提供专有 NdsDriver 的兼容运行依赖及独立 URL／账号密码，未启用或缺配置返回 HTTP 503。客户提供历史 2024／2022 驱动，2024 版本仅完成 Java 25 隔离加载检查，尚未验证真实连接与加密；不能把普通 MySQL 测试当作专有协议验收。2026-10-15.3已复用系统参数nari.jdbc.mes保存独立JSON配置，密码为AES-256-GCM密文、密钥在运行环境；无新表或页面。数据库参数优先，旧MES环境变量仅兼容无数据库配置的情况，配置无效时不回退。\n\n全量查询不分页、不截断；无匹配组正常返回空集合，来源失败返回失败。前端仅在完整成功后处理候选；超过绑箱提交上限应提示，不部分加入或自动拆批。运行接口只检查登录，角色控制前端页面和路由。请求、成功响应和现有错误体结构保持；本次仍为未联合冻结候选。"
       }
     },
     "/api/v1/business/nari-logistics/order-calls": {
@@ -19593,8 +19636,8 @@
           }
         },
         "x-runtime-operation-id": "nariOrderCallsSubmit",
-        "description": "### 当前编号规则（2026-11-17，用户已确认）\n新建单据由后端读取 nari.numbering.order-call-rule 独立每日取号，格式 JLDyyyyMMdd-000001。原有编号及原requestId回放保留，不重新取号；缺少本项配置时拒绝，不回退旧共享规则。前端不提交规则编码。以下历史编号配置说明由本节替代，其他业务与防重约定保持。\n\n2026-10-15.6当前实现：逐箱本地排队；启用调度处理器后只有目标可信EMPTY、无预占且前序已结算才放行。回调完成占用目标，须真实卸载／信号使其再次空闲；OPC接入仍待补。\n\n### 当前实现（2026-10-15.1）\n状态：部分实现。\n\n整体复核所选箱及目标运行状态版本，逐箱创建同 callNo 的本地 QUEUED 并按目标排队。\n\n前置与边界：订单候选、箱版本、destinationVersion；任务与叫料单据编号规则；实际发送与逐箱放行待调度／可信空位。\n\n同一 callNo 可对应多个逐箱任务；当前只本地排队，不等于已逐箱实际派送。\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n员工选择一个或多个可替代箱，不输入数量；每箱创建一个业务运输任务，同订单允许多次叫料。\n确认时服务端先整体校验所选箱订单归属、资格、位置及版本；任一箱已分配/占用、状态不允许或版本冲突，返回 409/40900，message 明确箱码及可展示原因，整批不创建任务。前端显示原因，由操作人员刷新 GET /order-calls/candidates，重新获取候选与版本后重新选择、确认。通过校验后原子预留箱并创建本地业务任务；预留实现方式仍待评审。与自动配送入口共用箱预留及防重，禁止绕过其他进行中/未知任务。\n目标位置一次只容纳一箱：所有入口共享同一位置的串行调度约束。先前运输完成不等于目标位置已释放；必须获得可信的空位确认才可放行下一箱，未知占用不放行。同目标按创建顺序排队，同请求内逐箱放行；释放信号的实际字段与可信协议仍后补，不以调度完成代替空位确认。\n受理成功只表示本批本地业务任务已创建；外部调用通过任务状态推进，已创建任务不因其他任务失败被抹去。相同 requestId/相同内容返回同一批及当前状态，不同内容返回 409；已明确拒绝后刷新并重新选择属于新的业务提交，生成新 requestId；网络超时不等于业务拒绝，同一提交如重试仍复用原 requestId 及内容，避免重复创建。本流程不提供独立叫料结果查询接口，不要求前端轮询逐箱状态。预留释放、幂等保留期限及失败恢复策略为 R02 未决。 人工按订单叫料不要求对应生产计划或查询订单主数据；仍重新校验源范围、目标、箱同质内容、当前状态、版本及预占，只有可用箱可受理。\n\n编号边界（2026-10-20.1）：callNo 是业务单据编号，仍由后端读取 nari.numbering.operation-rule 对应的启用规则生成；前端不提交编码规则。此参数不再用于普通操作回执。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 当前编号规则（2026-11-17，用户已确认）\n新建单据由后端读取 nari.numbering.order-call-rule 独立每日取号，格式 JLDyyyyMMdd-000001。原有编号及原requestId回放保留，不重新取号；缺少本项配置时拒绝，不回退旧共享规则。前端不提交规则编码。以下历史编号配置说明由本节替代，其他业务与防重约定保持。\n\n2026-10-15.6当前实现：逐箱本地排队；启用调度处理器后只有目标可信EMPTY、无预占且前序已结算才放行。回调完成占用目标，须真实卸载／信号使其再次空闲；OPC接入仍待补。\n\n### 当前实现（2026-10-15.1）\n状态：部分实现。\n\n整体复核所选箱及目标运行状态版本，逐箱创建同 callNo 的本地 QUEUED 并按目标排队。\n\n前置与边界：订单候选、箱版本、destinationVersion；任务与叫料单据编号规则；实际发送与逐箱放行待调度／可信空位。\n\n同一 callNo 可对应多个逐箱任务；当前只本地排队，不等于已逐箱实际派送。\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n员工选择一个或多个可替代箱，不输入数量；每箱创建一个业务运输任务，同订单允许多次叫料。\n确认时服务端先整体校验所选箱订单归属、资格、位置及版本；任一箱已分配/占用、状态不允许或版本冲突，返回 409/40900，message 明确箱码及可展示原因，整批不创建任务。前端显示原因，由操作人员刷新 GET /order-calls/candidates，重新获取候选与版本后重新选择、确认。通过校验后原子预留箱并创建本地业务任务；预留实现方式仍待评审。与自动配送入口共用箱预留及防重，禁止绕过其他进行中/未知任务。\n目标位置一次只容纳一箱：所有入口共享同一位置的串行调度约束。先前运输完成不等于目标位置已释放；必须获得可信的空位确认才可放行下一箱，未知占用不放行。同目标按创建顺序排队，同请求内逐箱放行；释放信号的实际字段与可信协议仍后补，不以调度完成代替空位确认。\n受理成功只表示本批本地业务任务已创建；外部调用通过任务状态推进，已创建任务不因其他任务失败被抹去。相同 requestId/相同内容返回同一批及当前状态，不同内容返回 409；已明确拒绝后刷新并重新选择属于新的业务提交，生成新 requestId；网络超时不等于业务拒绝，同一提交如重试仍复用原 requestId 及内容，避免重复创建。本流程不提供独立叫料结果查询接口，不要求前端轮询逐箱状态。预留释放、幂等保留期限及失败恢复策略为 R02 未决。 人工按订单叫料不要求对应生产计划或查询订单主数据；仍重新校验源范围、目标、箱同质内容、当前状态、版本及预占，只有可用箱可受理。\n\n编号边界（2026-10-20.1）：callNo 是业务单据编号，仍由后端读取 nari.numbering.operation-rule 对应的启用规则生成；前端不提交编码规则。此参数不再用于普通操作回执。"
       }
     },
     "/api/v1/business/nari-logistics/logistics/tasks": {
@@ -19609,6 +19652,25 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/nariLogisticsTasksCreate_CreateLogisticsRequest"
+              },
+              "examples": {
+                "afterVehicleScan": {
+                  "summary": "补扫后确认，快照用本次查询返回值替换",
+                  "value": {
+                    "requestId": "demo-task-001",
+                    "object": {
+                      "containerType": "VEHICLE",
+                      "containerCode": "V1"
+                    },
+                    "version": 3,
+                    "vendor": "STANDARD",
+                    "taskType": "GENERAL",
+                    "originLocationCode": "L1",
+                    "destinationMode": "SPECIFIED",
+                    "destinationLocationCode": "L2",
+                    "bindingSnapshot": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                  }
+                }
               }
             }
           },
@@ -19683,9 +19745,10 @@
           "deployment": "PRODUCTION_VERIFIED",
           "behavior": "2026-11-18接收解绑确认：3F确认接收、4F人工入库及AGV自动入库成功时，关闭本次接收箱的SLOT／DIRECT装载关系并保留历史；整车接收解除该载具与位置的绑定，单箱接收仅在父车已无剩余箱时解除父车位置。其他箱及板件绑定保留。位置解除后presenceState=UNKNOWN，不推断空闲；4F已接收箱保存公共入库地标。解绑与本地接收／入库同事务，失败一起回滚，成功重放不重复解绑；3F已持久化WMS成功后原请求只补本地。已部署，真实页面／实车待验收。"
         },
-        "description": "新建三楼到四楼指定目标的普通整车运输时，仅启用 LINE_SIDE_INBOUND 的目标触发入库来源核验，按车上各板件箱追溯成功发货记录。不要求额外提交 shippingNo 或 lineSideInbound。未启用该用途时按普通运输处理。",
+        "x-pda-generated-input": true,
+        "description": "确认时只提交本接口，object 仅取 containerType 和 containerCode，version 取最新 object.version。补扫或重扫后必须原样透传 bindingSnapshot。后端核对关系及预占，同一事务校正车位和建单，失败回滚。超时按原 requestId 和原请求体核实。传 originLocationCode 和 destinationMode=SPECIFIED。\n\n新建三楼到四楼指定目标的普通整车运输时，仅启用 LINE_SIDE_INBOUND 的目标触发入库来源核验，按车上各板件箱追溯成功发货记录。不要求额外提交 shippingNo 或 lineSideInbound。未启用该用途时按普通运输处理。",
         "x-contract-status": "LOCAL_CANDIDATE_REVIEW_PENDING",
-        "x-pda-generated-input": true
+        "x-pda-workflow": "preview-confirm-task"
       }
     },
     "/api/v1/business/nari-logistics/logistics/tasks/{taskId}/resume": {
@@ -19885,9 +19948,9 @@
           "note": "内部检查点不等于已暴露响应字段；不得依赖中文message判别恢复动作。"
         },
         "x-app-handoff": "业务说明/PDA接口实现情况汇总.md#运输单管理",
+        "x-pda-generated-input": true,
         "description": "斯坦德站点返回 12605 时本次取消失败（409），任务与预占保持。刷新原取消结果和未完成列表，间隔至少 10 秒且最新 cancelEligibility.allowed=true 时，操作人可用最新 version 和新 requestId 重新取消。禁止自动重发。通信结果未知时不得仅凭超时重试。",
-        "x-contract-status": "LOCAL_CANDIDATE_REVIEW_PENDING",
-        "x-pda-generated-input": true
+        "x-contract-status": "LOCAL_CANDIDATE_REVIEW_PENDING"
       }
     },
     "/api/v1/business/nari-logistics/locations/unbind-container": {
@@ -19967,8 +20030,8 @@
           "位置绑定"
         ],
         "x-receipt-numbering": "NONE",
-        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\nPDA 手动解绑料车时，停车点无未结算运输任务、无预占且无传感器占用信号则恢复 EMPTY。其他允许解绑的情况保留 UNKNOWN。指定用途仍可同步清空 magzine 板件关系。\n\n前置与边界：已处理关联任务并刷新版本；清箱仅限配置 CLEAR_MATERIAL_ON_UNBIND。\n\n先调用现有取消接口，核实可信取消和实物状态，再刷新对象版本提交解绑。仅配置 CLEAR_MATERIAL_ON_UNBIND 的 magzine 供料位置清空板件关系；铆接取箱不能默认清空。\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n人员先通过既有位置查询获得 relatedTasks 及 unbindEligibility。有关联任务时提示，人员确认后逐项调用已有 taskId/cancel 接口，自动附当前 unbindContext；ACCEPTED 只表示处理中，沿已有 taskId/cancellation 按原取消 requestId 查询。FAILED／UNKNOWN 或未结算时不提交解绑。全部关联任务可信终结且实物核对允许后，重新查询当前位置、容器及最新版本，用新的解绑 requestId 提交原解绑接口。后端再次检查占用对应关系、全体阻塞及业务保护，未满足返回业务失败，版本变化返回 409；没有自动取消副作用。取消成功但尚未解绑时，保留本次对应占用关系的自动任务抑制，不以超时盲目解除；重新绑定后按新关系重新评价。取消接口权限保留，不因位置解绑权限自动获得取消权限。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\nPDA 手动解绑料车时，停车点无未结算运输任务、无预占且无传感器占用信号则恢复 EMPTY。其他允许解绑的情况保留 UNKNOWN。指定用途仍可同步清空 magzine 板件关系。\n\n前置与边界：已处理关联任务并刷新版本；清箱仅限配置 CLEAR_MATERIAL_ON_UNBIND。\n\n先调用现有取消接口，核实可信取消和实物状态，再刷新对象版本提交解绑。仅配置 CLEAR_MATERIAL_ON_UNBIND 的 magzine 供料位置清空板件关系；铆接取箱不能默认清空。\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n人员先通过既有位置查询获得 relatedTasks 及 unbindEligibility。有关联任务时提示，人员确认后逐项调用已有 taskId/cancel 接口，自动附当前 unbindContext；ACCEPTED 只表示处理中，沿已有 taskId/cancellation 按原取消 requestId 查询。FAILED／UNKNOWN 或未结算时不提交解绑。全部关联任务可信终结且实物核对允许后，重新查询当前位置、容器及最新版本，用新的解绑 requestId 提交原解绑接口。后端再次检查占用对应关系、全体阻塞及业务保护，未满足返回业务失败，版本变化返回 409；没有自动取消副作用。取消成功但尚未解绑时，保留本次对应占用关系的自动任务抑制，不以超时盲目解除；重新绑定后按新关系重新评价。取消接口权限保留，不因位置解绑权限自动获得取消权限。"
       }
     },
     "/api/v1/business/nari-logistics/locations/unbind-by-location": {
@@ -20060,13 +20123,21 @@
           "nari-vehicle-rebind-controller"
         ],
         "summary": "双扫校正料车与实际起点",
-        "description": "仅在实扫车和起点后提交。previousLocationCode、occupantVehicleCode 分别为查询时车的原地标和起点原车，无关联时省略。旧位待核实，原车不推定去向。不会创建任务。",
+        "description": "独立位置管理接口。普通整车任务与缴库发起无需调用此接口，使用各自的 options 查询和 tasks 建单。\n\n仅在实扫车和起点后提交。previousLocationCode、occupantVehicleCode 分别为查询时车的原地标和起点原车，无关联时省略。旧位待核实，原车不推定去向。不会创建任务。\n\n每次独立写入生成新的 requestId，结果不明时使用相同请求号和原报文重试。示例版本仅供说明。",
         "operationId": "nari_locations_rebind_vehicle",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/VehicleRebindRequest"
+              },
+              "example": {
+                "requestId": "f15336c8-d8d9-4651-9057-0c4989ae3012",
+                "locationCode": "L1",
+                "version": 7,
+                "vehicleCode": "V1",
+                "vehicleVersion": 3,
+                "previousLocationCode": "OLD"
               }
             }
           },
@@ -20122,6 +20193,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "版本、绑定或业务状态冲突。核对现场并重新扫码，不能自动覆盖。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
           }
         }
       }
@@ -20138,6 +20219,16 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/nariLocationsBindContainer_BindLocationRequest"
+              },
+              "example": {
+                "requestId": "f15336c8-d8d9-4651-9057-0c4989ae3011",
+                "locationCode": "L1",
+                "version": 7,
+                "container": {
+                  "containerType": "VEHICLE",
+                  "containerCode": "V1"
+                },
+                "containerVersion": 3
               }
             }
           },
@@ -20193,6 +20284,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "版本、绑定或业务状态冲突。核对现场并重新扫码，不能自动覆盖。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
           }
         },
         "x-runtime-operation-id": "nariLocationsBindContainer",
@@ -20203,8 +20304,8 @@
           "位置绑定"
         ],
         "x-receipt-numbering": "NONE",
-        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n校验位置／容器版本、规格与工厂后绑定；按位置用途更新铆接／治具业务状态。\n\n前置与边界：位置与容器版本、允许规格、无已有占用。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n人工位置绑定后去向场景：先完成位置与容器绑定，再由前端提示回线边库、指定其他位置或暂不运输。绑定成功不表示运输任务已创建；选择运输后调用 POST /logistics/tasks。\n待评审 R04：旧描述及铆接/治具场景存在绑定后自动回库。本草案仅提出人工弹窗流程绑定不自动派单；自动业务入口的适用范围与互斥须先确认，不能直接取消所有自动回库，也不能让两条路径重复创建运输。绑定接口请求及成功回执结构不变。\n绑定改变容器版本。选择运输后先使用 GET /logistics/options?scanCode=<绑定位置码> 重新查询对象、当前版本、起始位置及后端确定的 vendor/taskType，再提交创建请求，不沿用绑定前版本。指定其他位置使用其候选位置；回线边库不要求员工选目标。回库按钮按GET /logistics/options返回的returnLineSideEligibility.allowed及reason置灰和展示原因；此增量已于2026-11-16由用户确认冻结，不根据普通运输候选数量推断。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "独立位置管理接口。普通整车任务与缴库发起无需调用此接口，使用各自的 options 查询和 tasks 建单。\n\n### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n校验位置／容器版本、规格与工厂后绑定；按位置用途更新铆接／治具业务状态。\n\n前置与边界：位置与容器版本、允许规格、无已有占用。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n人工位置绑定后去向场景：先完成位置与容器绑定，再由前端提示回线边库、指定其他位置或暂不运输。绑定成功不表示运输任务已创建；选择运输后调用 POST /logistics/tasks。\n待评审 R04：旧描述及铆接/治具场景存在绑定后自动回库。本草案仅提出人工弹窗流程绑定不自动派单；自动业务入口的适用范围与互斥须先确认，不能直接取消所有自动回库，也不能让两条路径重复创建运输。绑定接口请求及成功回执结构不变。\n绑定改变容器版本。选择运输后先使用 GET /logistics/options?scanCode=<绑定位置码> 重新查询对象、当前版本、起始位置及后端确定的 vendor/taskType，再提交创建请求，不沿用绑定前版本。指定其他位置使用其候选位置；回线边库不要求员工选目标。回库按钮按GET /logistics/options返回的returnLineSideEligibility.allowed及reason置灰和展示原因；此增量已于2026-11-16由用户确认冻结，不根据普通运输候选数量推断。\n\n每次独立写入生成新的 requestId，结果不明时使用相同请求号和原报文重试。示例版本仅供说明。"
       }
     },
     "/api/v1/business/nari-logistics/loading/unload-selected": {
@@ -20284,8 +20385,8 @@
           "卸车"
         ],
         "x-receipt-numbering": "NONE",
-        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n关闭所选 SLOT 装载关系并同步相关版本；不删除历史。\n\n前置与边界：料车与装载关系版本、无未结算任务。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 卸车\n解除选中一箱或多箱与载具库位的绑定，保留历史记录。\n\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n写入候选防重约定：requestId 标识一次业务意图，同一次网络重发复用 ID 和相同内容；同 ID 不同内容拒绝。该能力由当前项目业务层实现。操作者/时间由服务端确定。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n关闭所选 SLOT 装载关系并同步相关版本；不删除历史。\n\n前置与边界：料车与装载关系版本、无未结算任务。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 卸车\n解除选中一箱或多箱与载具库位的绑定，保留历史记录。\n\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n写入候选防重约定：requestId 标识一次业务意图，同一次网络重发复用 ID 和相同内容；同 ID 不同内容拒绝。该能力由当前项目业务层实现。操作者/时间由服务端确定。"
       }
     },
     "/api/v1/business/nari-logistics/loading/unload-all": {
@@ -20365,8 +20466,8 @@
           "卸车"
         ],
         "x-receipt-numbering": "NONE",
-        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n整批解除有位车的当前装载，按卸载事实更新料车内容状态。\n\n前置与边界：当前料车版本、无未结算任务。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 卸车\n解除当前载具全部库位上的料箱绑定。\n\n卸车只解除箱与载具关系，不自动解绑箱内板件。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n写入候选防重约定：requestId 标识一次业务意图，同一次网络重发复用 ID 和相同内容；同 ID 不同内容拒绝。该能力由当前项目业务层实现。操作者/时间由服务端确定。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n整批解除有位车的当前装载，按卸载事实更新料车内容状态。\n\n前置与边界：当前料车版本、无未结算任务。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 卸车\n解除当前载具全部库位上的料箱绑定。\n\n卸车只解除箱与载具关系，不自动解绑箱内板件。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n写入候选防重约定：requestId 标识一次业务意图，同一次网络重发复用 ID 和相同内容；同 ID 不同内容拒绝。该能力由当前项目业务层实现。操作者/时间由服务端确定。"
       }
     },
     "/api/v1/business/nari-logistics/loading/batch-load": {
@@ -20446,8 +20547,8 @@
           "装车"
         ],
         "x-receipt-numbering": "NONE",
-        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n逐箱逐位校验后建立 SLOT 关系，核对容量并同步箱／车／槽位版本，失败整批回滚。\n\n前置与边界：箱与装载位版本、同工厂有位车、无占用／预占。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 装车\n将本次录入的多组料箱与载具库位配对批量绑定，校验重复及关系冲突。\n\n全部配对一次校验，一项不合法则本次本地绑定整批不写；成功后刷新箱/载具/库位版本。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n写入候选防重约定：requestId 标识一次业务意图，同一次网络重发复用 ID 和相同内容；同 ID 不同内容拒绝。该能力由当前项目业务层实现。操作者/时间由服务端确定。\n新增确认规则：料箱直接绑定料车与库位装载互斥。存在有效直接关系时装车查询返回 eligibility.allowed=false 并提示；批量装车提交也必须原子复核并拒绝，不隐式解除直接关系。与直接绑定写入共用锁定及互斥规则，防止并发产生两种关系。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n逐箱逐位校验后建立 SLOT 关系，核对容量并同步箱／车／槽位版本，失败整批回滚。\n\n前置与边界：箱与装载位版本、同工厂有位车、无占用／预占。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 装车\n将本次录入的多组料箱与载具库位配对批量绑定，校验重复及关系冲突。\n\n全部配对一次校验，一项不合法则本次本地绑定整批不写；成功后刷新箱/载具/库位版本。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n写入候选防重约定：requestId 标识一次业务意图，同一次网络重发复用 ID 和相同内容；同 ID 不同内容拒绝。该能力由当前项目业务层实现。操作者/时间由服务端确定。\n新增确认规则：料箱直接绑定料车与库位装载互斥。存在有效直接关系时装车查询返回 eligibility.allowed=false 并提示；批量装车提交也必须原子复核并拒绝，不隐式解除直接关系。与直接绑定写入共用锁定及互斥规则，防止并发产生两种关系。"
       }
     },
     "/api/v1/business/nari-logistics/line-side/inbounds": {
@@ -22145,8 +22246,8 @@
         "x-source-features": [
           "呼叫空载具"
         ],
-        "description": "2026-10-15.6当前实现：本地QUEUED空车任务可由启用的斯坦德适配发送／回调结算；仍需可信EMPTY、停车起终点及全部配置，未真实联调。\n\n### 当前实现（2026-10-15.1）\n状态：部分实现。\n\n复核选中的空车与起终点，创建本地 QUEUED 呼叫任务；未实际派车。\n\n前置与边界：当前车版本、SOURCE 停车点与目标配置、任务编号规则。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 呼叫空载具\n根据员工最终选择的起始位置及扫描的目标位置，校验对应空载具并创建物流任务，返回呼叫结果。\n\n流程为：扫描目标位置 → 查询完整可选起始位置及关联载具 → 默认首项、允许切换 → 确认呼叫。切换起始位置时同步使用所选项的载具编码及版本；提交时服务端复核起始位置、目标位置、载具关系与最新可用状态。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n写入候选防重约定：requestId 标识一次业务意图，同一次网络重发复用 ID 和相同内容；同 ID 不同内容拒绝。该能力由当前项目业务层实现。操作者/时间由服务端确定。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "2026-10-15.6当前实现：本地QUEUED空车任务可由启用的斯坦德适配发送／回调结算；仍需可信EMPTY、停车起终点及全部配置，未真实联调。\n\n### 当前实现（2026-10-15.1）\n状态：部分实现。\n\n复核选中的空车与起终点，创建本地 QUEUED 呼叫任务；未实际派车。\n\n前置与边界：当前车版本、SOURCE 停车点与目标配置、任务编号规则。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 呼叫空载具\n根据员工最终选择的起始位置及扫描的目标位置，校验对应空载具并创建物流任务，返回呼叫结果。\n\n流程为：扫描目标位置 → 查询完整可选起始位置及关联载具 → 默认首项、允许切换 → 确认呼叫。切换起始位置时同步使用所选项的载具编码及版本；提交时服务端复核起始位置、目标位置、载具关系与最新可用状态。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n写入候选防重约定：requestId 标识一次业务意图，同一次网络重发复用 ID 和相同内容；同 ID 不同内容拒绝。该能力由当前项目业务层实现。操作者/时间由服务端确定。"
       }
     },
     "/api/v1/business/nari-logistics/boxes/bindings/unbind-selected": {
@@ -22226,8 +22327,8 @@
           "板件解绑"
         ],
         "x-receipt-numbering": "NONE",
-        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n逐行复核绑定归属与版本后整批解绑，保留历史及实际 contentState。\n\n前置与边界：箱版本、所选绑定行版本、内容可变更。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 板件解绑\n解除所选一条或多条板件与料箱的关系，保留对象及历史记录。\n\nitems 取已持久化绑定记录的 id/version。BY_CODE 一件对应一条有效关系；BY_ORDER 只解除所选整条数量关系，不提供行内部分减量。数量变化沿解绑后重新绑定处理。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n写入候选防重约定：requestId 标识一次业务意图，同一次网络重发复用 ID 和相同内容；同 ID 不同内容拒绝。该能力由当前项目业务层实现。操作者/时间由服务端确定。\n\n箱关系操作完成回执，返回本次提交完成时的箱码、版本与物料数量；前端用返回版本继续装箱，不能自行加一。并发后续变化仍可能导致下次提交冲突。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n逐行复核绑定归属与版本后整批解绑，保留历史及实际 contentState。\n\n前置与边界：箱版本、所选绑定行版本、内容可变更。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 板件解绑\n解除所选一条或多条板件与料箱的关系，保留对象及历史记录。\n\nitems 取已持久化绑定记录的 id/version。BY_CODE 一件对应一条有效关系；BY_ORDER 只解除所选整条数量关系，不提供行内部分减量。数量变化沿解绑后重新绑定处理。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n写入候选防重约定：requestId 标识一次业务意图，同一次网络重发复用 ID 和相同内容；同 ID 不同内容拒绝。该能力由当前项目业务层实现。操作者/时间由服务端确定。\n\n箱关系操作完成回执，返回本次提交完成时的箱码、版本与物料数量；前端用返回版本继续装箱，不能自行加一。并发后续变化仍可能导致下次提交冲突。"
       }
     },
     "/api/v1/business/nari-logistics/boxes/bindings/unbind-all": {
@@ -22309,8 +22410,8 @@
           "板件解绑"
         ],
         "x-receipt-numbering": "NONE",
-        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n关闭全部有效板件关系、更新摘要并保留历史；不凭逻辑解绑确认物理空箱。\n\n前置与边界：当前箱版本、MATERIAL 用途、无任务／缴库冻结。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 板件扫码绑箱\n解除料箱内全部板件绑定，用于扫描非空箱后的确认操作，保留历史记录。\n\n### 板件快捷绑箱\n用户确认后解除非空箱内全部板件绑定。\n\n### 板件解绑\n一次解除当前料箱内全部板件绑定。\n\n清空范围是整个箱，不受分页影响；提交版本应保护整个箱内关系。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n写入候选防重约定：requestId 标识一次业务意图，同一次网络重发复用 ID 和相同内容；同 ID 不同内容拒绝。该能力由当前项目业务层实现。操作者/时间由服务端确定。\n\n箱关系操作完成回执，返回本次提交完成时的箱码、版本与物料数量；前端用返回版本继续装箱，不能自行加一。并发后续变化仍可能导致下次提交冲突。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n关闭全部有效板件关系、更新摘要并保留历史；不凭逻辑解绑确认物理空箱。\n\n前置与边界：当前箱版本、MATERIAL 用途、无任务／缴库冻结。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 板件扫码绑箱\n解除料箱内全部板件绑定，用于扫描非空箱后的确认操作，保留历史记录。\n\n### 板件快捷绑箱\n用户确认后解除非空箱内全部板件绑定。\n\n### 板件解绑\n一次解除当前料箱内全部板件绑定。\n\n清空范围是整个箱，不受分页影响；提交版本应保护整个箱内关系。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n写入候选防重约定：requestId 标识一次业务意图，同一次网络重发复用 ID 和相同内容；同 ID 不同内容拒绝。该能力由当前项目业务层实现。操作者/时间由服务端确定。\n\n箱关系操作完成回执，返回本次提交完成时的箱码、版本与物料数量；前端用返回版本继续装箱，不能自行加一。并发后续变化仍可能导致下次提交冲突。"
       }
     },
     "/api/v1/business/nari-logistics/boxes/bindings/bind-by-order": {
@@ -22390,8 +22491,8 @@
           "板件快捷绑箱"
         ],
         "x-receipt-numbering": "NONE",
-        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n用代表板件码解析订单／物料／批次，按整数数量追加；同装箱周期不混用逐码与数量方式。\n\n前置与边界：代表板件 panelCode、对应 orderNo、正整数 quantity、箱版本；支持混料确认。\n\n必须提交代表板件码 panelCode；扫码提取订单、物料及批次。同一装箱周期不混用按码与按数量方式。混料确认须新 requestId，不能重用提示请求的 ID。\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n提交绑箱并执行后端校验。不增加用途选择或独立混装入口。后端解析本次各板件／代表码，并与箱内有效内容按物料编码、批次、订单三项比较；任一属性存在多个值时为混装。未确认时返回 MIXED_CONTENT 待确认结果，不写入绑定、不计数、不推进版本。人员取消则结束；人员继续则携带服务端确认凭据重新提交，后端复核箱版本及完整输入，才可执行。混装箱仅用于缴库，不参与生产自动配送或按订单叫料；同质尾单不因属于缴库而强制弹窗。原有同周期绑定方式、任务预占及缴库成功内容保护仍适用，混料确认不能绕过这些条件。\n\n200/code=0 仅表示请求正常处理，data 必须区分：有 resultType=CONFIRMATION_REQUIRED 时未绑定；BoxOperationReceipt 才是已完成绑定。客户端不得把通用成功 toast 当作已绑定。首次提示后确认继续生成新的 requestId，网络重发该次确认提交复用该 UUID 与完整原内容。失效凭据、版本冲突返回 409，刷新后重新提示，旧凭据不能确认新内容。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n用代表板件码解析订单／物料／批次，按整数数量追加；同装箱周期不混用逐码与数量方式。\n\n前置与边界：代表板件 panelCode、对应 orderNo、正整数 quantity、箱版本；支持混料确认。\n\n必须提交代表板件码 panelCode；扫码提取订单、物料及批次。同一装箱周期不混用按码与按数量方式。混料确认须新 requestId，不能重用提示请求的 ID。\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n提交绑箱并执行后端校验。不增加用途选择或独立混装入口。后端解析本次各板件／代表码，并与箱内有效内容按物料编码、批次、订单三项比较；任一属性存在多个值时为混装。未确认时返回 MIXED_CONTENT 待确认结果，不写入绑定、不计数、不推进版本。人员取消则结束；人员继续则携带服务端确认凭据重新提交，后端复核箱版本及完整输入，才可执行。混装箱仅用于缴库，不参与生产自动配送或按订单叫料；同质尾单不因属于缴库而强制弹窗。原有同周期绑定方式、任务预占及缴库成功内容保护仍适用，混料确认不能绕过这些条件。\n\n200/code=0 仅表示请求正常处理，data 必须区分：有 resultType=CONFIRMATION_REQUIRED 时未绑定；BoxOperationReceipt 才是已完成绑定。客户端不得把通用成功 toast 当作已绑定。首次提示后确认继续生成新的 requestId，网络重发该次确认提交复用该 UUID 与完整原内容。失效凭据、版本冲突返回 409，刷新后重新提示，旧凭据不能确认新内容。"
       }
     },
     "/api/v1/business/nari-logistics/boxes/bindings/bind-by-codes": {
@@ -22471,8 +22572,8 @@
           "板件扫码绑箱"
         ],
         "x-receipt-numbering": "NONE",
-        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n逐码校验重复、箱版本与同质内容；混料先返回 CONFIRMATION_REQUIRED，确认后整批绑定。\n\n前置与边界：普通料箱及可操作状态；确认提交沿用业务内容并使用新的 requestId。\n\n混料提示为 CONFIRMATION_REQUIRED，不能展示为绑定成功。确认时 requestId 必须换新，业务内容、箱版本及 confirmationToken 保持匹配；同 requestId 改请求体返回 409。\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n提交绑箱并执行后端校验。不增加用途选择或独立混装入口。后端解析本次各板件／代表码，并与箱内有效内容按物料编码、批次、订单三项比较；任一属性存在多个值时为混装。未确认时返回 MIXED_CONTENT 待确认结果，不写入绑定、不计数、不推进版本。人员取消则结束；人员继续则携带服务端确认凭据重新提交，后端复核箱版本及完整输入，才可执行。混装箱仅用于缴库，不参与生产自动配送或按订单叫料；同质尾单不因属于缴库而强制弹窗。原有同周期绑定方式、任务预占及缴库成功内容保护仍适用，混料确认不能绕过这些条件。\n\n200/code=0 仅表示请求正常处理，data 必须区分：有 resultType=CONFIRMATION_REQUIRED 时未绑定；BoxOperationReceipt 才是已完成绑定。客户端不得把通用成功 toast 当作已绑定。首次提示后确认继续生成新的 requestId，网络重发该次确认提交复用该 UUID 与完整原内容。失效凭据、版本冲突返回 409，刷新后重新提示，旧凭据不能确认新内容。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 本轮调整（2026-10-20.1）\n普通操作成功回执不再返回 operationNo，也不依赖 nari.numbering.operation-rule。请求不变；前端不传编码规则或操作编号。requestId 防重、业务版本／状态保护与历史记录保留。历史成功请求仅按新结构回放，不重复执行业务。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n逐码校验重复、箱版本与同质内容；混料先返回 CONFIRMATION_REQUIRED，确认后整批绑定。\n\n前置与边界：普通料箱及可操作状态；确认提交沿用业务内容并使用新的 requestId。\n\n混料提示为 CONFIRMATION_REQUIRED，不能展示为绑定成功。确认时 requestId 必须换新，业务内容、箱版本及 confirmationToken 保持匹配；同 requestId 改请求体返回 409。\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n提交绑箱并执行后端校验。不增加用途选择或独立混装入口。后端解析本次各板件／代表码，并与箱内有效内容按物料编码、批次、订单三项比较；任一属性存在多个值时为混装。未确认时返回 MIXED_CONTENT 待确认结果，不写入绑定、不计数、不推进版本。人员取消则结束；人员继续则携带服务端确认凭据重新提交，后端复核箱版本及完整输入，才可执行。混装箱仅用于缴库，不参与生产自动配送或按订单叫料；同质尾单不因属于缴库而强制弹窗。原有同周期绑定方式、任务预占及缴库成功内容保护仍适用，混料确认不能绕过这些条件。\n\n200/code=0 仅表示请求正常处理，data 必须区分：有 resultType=CONFIRMATION_REQUIRED 时未绑定；BoxOperationReceipt 才是已完成绑定。客户端不得把通用成功 toast 当作已绑定。首次提示后确认继续生成新的 requestId，网络重发该次确认提交复用该 UUID 与完整原内容。失效凭据、版本冲突返回 409，刷新后重新提示，旧凭据不能确认新内容。"
       }
     },
     "/api/v1/business/nari-logistics/agv/callbacks/standard": {
@@ -22481,7 +22582,7 @@
           "南瑞调度回调（协议候选）"
         ],
         "summary": "斯坦德调度状态回调",
-        "description": "orderState=1表示运输完成。斯坦德旧 LES 候选开关启用后补充 2=取消、3=挂起和 6=执行中，已有显式状态映射优先。支持JSON中的专用callbackToken（需显式授权NARI_STANDARD_CALLBACK）或原Bearer认证，二选一，不允许匿名。凭据在入业务前剥离，不写业务证据，错误/停用/未授权均拒绝；未知状态不结算。返回原始reqCode/code/message。",
+        "description": "orderState=1表示运输完成。模板固定值RIOT_FAILED关闭失败单并解除本单预占，允许新请求重新发起，RIOT_RESUMED表示挂起继续。空upperId只做来源分类，不结算。斯坦德旧 LES 候选开关启用后补充 2=取消、3=挂起和 6=执行中，已有显式状态映射优先。支持JSON中的专用callbackToken（需显式授权NARI_STANDARD_CALLBACK）或原Bearer认证，二选一，不允许匿名。凭据在入业务前剥离，不写业务证据，错误/停用/未授权均拒绝；未知状态不结算。返回原始reqCode/code/message。",
         "operationId": "nari_agv_standard_callback",
         "requestBody": {
           "content": {
@@ -22583,10 +22684,10 @@
           {}
         ],
         "x-body-token-auth": {
+          "apiCode": "NARI_STANDARD_CALLBACK",
           "anonymousAllowed": false,
           "field": "callbackToken",
-          "requiredWithoutAuthorization": true,
-          "apiCode": "NARI_STANDARD_CALLBACK"
+          "requiredWithoutAuthorization": true
         },
         "x-state-mapping-checkpoints": {
           "requirements": "用户确认实际报文携带orderState=1表示完成",
@@ -29505,7 +29606,17 @@
             "required": true,
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "起点地标码。单扫既有绑定的作业对象仍兼容。"
+          },
+          {
+            "name": "vehicleCode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "补扫或重扫的料车码，传入时 scanCode 必须使用起点停车点编码。"
           }
         ],
         "responses": {
@@ -29530,7 +29641,7 @@
             }
           },
           "400": {
-            "description": "Bad Request",
+            "description": "按 message 显示具体处理方法。可能为未绑定起点、未确认有物、地标或上级已停用、工厂不一致、规格不允许或其他缴库资格不满足。已成功申请的整车无需重复提交申请。 当前没有空闲的缴库目标地标时，请等待库房释放位置后重新扫描。",
             "content": {
               "application/json": {
                 "schema": {
@@ -29567,8 +29678,9 @@
         "x-source-features": [
           "缴库发起"
         ],
-        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n复核整车／位置的完整缴库成功范围、当前冻结内容与兼容库房目标，给出完整候选及推荐。\n\n前置与边界：已有真实 MES／SAP／WMS 成功记录及快照；成功事实生产链未接通，禁止人工造成功来绕过。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 缴库发起\n扫描载具或位置，查询来源对象及关联明细，校验发起条件，提供推荐目标及可选地点层级；无目标或条件不满足均按扫描失败返回具体原因。\n\n返回推荐位置；无目标或不符合发起条件时按原稿返回 400/40000 与具体原因。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n缴库发起专用结果。boxes 为对象完整关联料箱及物料明细（扫描料箱时包含该料箱），箱码用于 boxes/materials 查看物料；totalMaterialQuantity 是整个对象所有关联箱的物料总件数，不是明细行数，沿用现有整数件数候选计量。可发起成功结果必须有推荐地点及完整层级，且属于完整候选集合。不能推荐或不可发起时返回 HTTP 400 / code=40000 及原因，不返回缺省推荐的成功结果。\n\n关联箱、箱内物料及 destinations 候选地点始终全量返回。对象、箱内物料和汇总必须一致读取，不能以部分结果成功返回。\n\n缴库发起专用结果。boxes 为对象完整关联料箱及其物料明细（扫描料箱时包含该料箱），箱码用于 boxes/materials 查看物料；totalMaterialQuantity 是整个对象所有关联箱的物料总件数，不是明细行数，沿用现有整数件数候选计量。可发起成功结果必须有推荐地点及完整层级，且属于完整候选集合。不能推荐或不可发起时返回 HTTP 400 / code=40000 及原因，不返回缺省推荐的成功结果。 仅返回当前扫描对象、任务类型及业务规则允许的完整候选，不是全库位置列表。候选不分页、不截断，前端用完整数组构建楼层/区域/库位三级级联；服务端按 floorCode、areaCode、locationCode 升序稳定排序，位置编码去重。一次响应内候选层级及关联对象须一致；无法完整取得时返回失败，不以部分列表成功返回。重新扫描或查询条件变化后丢弃旧响应并重置选择。提交时服务端复核位置、载具及资格，不因查询时可选而跳过校验。 成功时默认选中 recommendedDestination，必须对应 destinations 中唯一 recommended=true 的记录，员工可切换到完整集合内其他位置；无推荐或不可发起仍返回 400/40000。\n\n扫码对象类型由后端按 scanCode 在载具、位置范围内唯一识别，不要求前端提供 scanType。无匹配对象返回 404；编码无法唯一识别时返回 HTTP 400 / code=40000 和明确原因，不默认选择某一类型或第一条记录。识别为位置时，由后端解析该位置当前关联的实际容器；无有效关联容器时明确返回业务失败，不伪造对象。响应中的对象类型保留为服务端识别结果；查询不改变关系，后续提交仍重新校验实际对象、位置关系及版本。\n\n2026-10-21.1：TASK规则未就绪时资格不可用；查询不消耗编号。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "x-pda-workflow": "preview-confirm-task",
+        "description": "先传 scanCode 查起点。requiresVehicleScan=true 时无 object，eligibility.allowed=false 仍展示候选，允许预选，禁止提交。补扫或重扫使用相同起点和 vehicleCode 刷新，查询不写绑定。按 floorCode、storageCode、locationCode 联动，展示 floorName、storageName、locationName。预选目标仍在最新候选时才保留。无推荐时不返回 recommendedDestination。 空起点预览只取符合库房入库用途的候选，boxes=[]、totalMaterialQuantity=0。实车仍核对缴库成功明细，无空位按业务错误提示。"
       }
     },
     "/api/v1/business/nari-logistics/warehouse-applications/objects": {
@@ -29648,8 +29760,8 @@
           "缴库申请"
         ],
         "x-receiving-timing-revision": "2026-11-18.receiving-wms.1",
-        "description": "2026-11-18缴库时点修订：查询单箱或载具完整箱／物料范围，按本地内容、MES／SAP配置及申请编号配置给出资格。本查询不调用外部，不依赖WMS配置、不生成待上架；实际MES完工校验及SAP成功在提交时确认。App关联物料按orderNo分类，保留板件、批次、数量及所属箱。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "2026-11-18缴库时点修订：查询单箱或载具完整箱／物料范围，按本地内容、MES／SAP配置及申请编号配置给出资格。本查询不调用外部，不依赖WMS配置、不生成待上架；实际MES完工校验及SAP成功在提交时确认。App关联物料按orderNo分类，保留板件、批次、数量及所属箱。"
       }
     },
     "/api/v1/business/nari-logistics/vehicles/loads": {
@@ -29728,8 +29840,8 @@
         "x-source-features": [
           "卸车"
         ],
-        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n查询有位车的槽位、装载箱、板件明细和数量。\n\n前置与边界：VEHICLE_SLOT 台账及有效装载关系；不代替调度物理状态。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 卸车\n扫描载具后查询其全部库位及已装载料箱，供查看、勾选和扫码匹配。\n\n空库位不返回装载关系 id/version，只有实际已装箱的行可卸载。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n指定箱或载具范围全量查询，不接受 page/size 或全量开关，不按 20/200 条截断；空集合返回 []。服务端保证一次响应的容器、装载、物料、版本和汇总属于一致读取结果；无法取得完整一致结果时返回失败，不返回部分成功。前端取得成功结果后才执行本地扫码匹配。写入仍校验最新版本。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n查询有位车的槽位、装载箱、板件明细和数量。\n\n前置与边界：VEHICLE_SLOT 台账及有效装载关系；不代替调度物理状态。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 卸车\n扫描载具后查询其全部库位及已装载料箱，供查看、勾选和扫码匹配。\n\n空库位不返回装载关系 id/version，只有实际已装箱的行可卸载。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n指定箱或载具范围全量查询，不接受 page/size 或全量开关，不按 20/200 条截断；空集合返回 []。服务端保证一次响应的容器、装载、物料、版本和汇总属于一致读取结果；无法取得完整一致结果时返回失败，不返回部分成功。前端取得成功结果后才执行本地扫码匹配。写入仍校验最新版本。"
       }
     },
     "/api/v1/business/nari-logistics/vehicles/load-summary": {
@@ -29883,8 +29995,8 @@
             "scope": "reproduced on exported candidate; no valid-flow impact; not fixed in this delivery"
           }
         ],
-        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n查询无位料车及当前 DIRECT 箱车关系和关系版本。\n\n前置与边界：VEHICLE_DIRECT 料车，不能使用 SLOT 装载关系。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n页面使用：常规作业 → 料箱绑车，以及常规作业 → 料箱解绑。两个独立页面共用本查询接口。\n\n扫描料车，查看这辆车已绑定的全部料箱。绑箱和解绑页面共用。\n\n查询不建立、解除或切换关系。后端根据扫描码识别类型，无需前端提交容器类型。料箱直接绑定和库位装载互斥：已库位装载的料箱不可直接绑定，不能通过换绑隐式卸车。返回编号、可展示名称、最新版本及完整直接绑定箱列表。与 /vehicles/loads 分开。绑定页有旧箱时询问是否一键解绑，选择否保留旧列表且仍允许追加；解绑页用于勾选及前端扫码匹配。\n若历史异常导致同一箱同时存在直接关系和库位装载，拒绝本次操作并提示数据冲突，不隐式清理任何另一类关系。\n\n2026-10-21.2走查：必填查询参数名为scanCode（不是vehicleCode）。当前漏传scanCode会返回500，是待修的参数异常映射；前端按契约提交，不能将该500当作查无料车。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n查询无位料车及当前 DIRECT 箱车关系和关系版本。\n\n前置与边界：VEHICLE_DIRECT 料车，不能使用 SLOT 装载关系。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n页面使用：常规作业 → 料箱绑车，以及常规作业 → 料箱解绑。两个独立页面共用本查询接口。\n\n扫描料车，查看这辆车已绑定的全部料箱。绑箱和解绑页面共用。\n\n查询不建立、解除或切换关系。后端根据扫描码识别类型，无需前端提交容器类型。料箱直接绑定和库位装载互斥：已库位装载的料箱不可直接绑定，不能通过换绑隐式卸车。返回编号、可展示名称、最新版本及完整直接绑定箱列表。与 /vehicles/loads 分开。绑定页有旧箱时询问是否一键解绑，选择否保留旧列表且仍允许追加；解绑页用于勾选及前端扫码匹配。\n若历史异常导致同一箱同时存在直接关系和库位装载，拒绝本次操作并提示数据冲突，不隐式清理任何另一类关系。\n\n2026-10-21.2走查：必填查询参数名为scanCode（不是vehicleCode）。当前漏传scanCode会返回500，是待修的参数异常映射；前端按契约提交，不能将该500当作查无料车。"
       }
     },
     "/api/v1/business/nari-logistics/vehicles/direct-bindings/box-candidates": {
@@ -29965,8 +30077,9 @@
           }
         },
         "x-runtime-operation-id": "nariVehicleDirectBindingBoxCandidate",
-        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n查询待绑定箱及原关系快照、是否需换车确认；明确 currentBinding／currentVehicle 可为空。\n\n前置与边界：箱车同工厂、无固定位置冲突、车型与容量合法。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n页面使用：常规作业 → 料箱绑车。扫描待绑料箱，判断是否可以加入本次待绑列表，必要时询问换车确认。\n\n扫描料箱，查看它目前绑在哪辆车上，以及能否绑到当前料车。\n\n查询不建立、解除或切换关系。后端根据扫描码识别类型，无需前端提交容器类型。料箱直接绑定和库位装载互斥：已库位装载的料箱不可直接绑定，不能通过换绑隐式卸车。vehicleCode 是先前已识别的目标料车；扫描料箱校验组合。已绑当前车返回不可操作及原因；已绑其他车且合法时返回所属车与快照，要求用户确认后再加入。已装载箱返回不可操作原因。无关系返回显式 null。\n若历史异常导致同一箱同时存在直接关系和库位装载，拒绝本次操作并提示数据冲突，不隐式清理任何另一类关系。\n\n2026-10-21.1：同车已绑定、其他车改绑及新增均按目标车真实容量和预占核对，满载目标不可作为可用候选；提交仍在事务内重新校验。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "本次扫码在 data.box 返回 materialQuantity（有效板件数量合计）和 orderNos（去掉空白并去重的非空生产订单号）。空箱为 0 和 []。仅将通过资格校验及必要换车确认的箱放入待绑定列表，按箱码去重，跨箱合并订单号后计数。确认后刷新 /vehicles/load-summary。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n查询待绑定箱及原关系快照、是否需换车确认；明确 currentBinding／currentVehicle 可为空。\n\n前置与边界：箱车同工厂、无固定位置冲突、车型与容量合法。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n页面使用：常规作业 → 料箱绑车。扫描待绑料箱，判断是否可以加入本次待绑列表，必要时询问换车确认。\n\n扫描料箱，查看它目前绑在哪辆车上，以及能否绑到当前料车。\n\n查询不建立、解除或切换关系。后端根据扫描码识别类型，无需前端提交容器类型。料箱直接绑定和库位装载互斥：已库位装载的料箱不可直接绑定，不能通过换绑隐式卸车。vehicleCode 是先前已识别的目标料车；扫描料箱校验组合。已绑当前车返回不可操作及原因；已绑其他车且合法时返回所属车与快照，要求用户确认后再加入。已装载箱返回不可操作原因。无关系返回显式 null。\n若历史异常导致同一箱同时存在直接关系和库位装载，拒绝本次操作并提示数据冲突，不隐式清理任何另一类关系。\n\n2026-10-21.1：同车已绑定、其他车改绑及新增均按目标车真实容量和预占核对，满载目标不可作为可用候选；提交仍在事务内重新校验。",
+        "x-contract-status": "CANDIDATE_REVIEW_PENDING"
       }
     },
     "/api/v1/business/nari-logistics/vehicle-slots": {
@@ -30045,8 +30158,8 @@
         "x-source-features": [
           "装车"
         ],
-        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n查询有装载位料车的真实槽位、占用箱及装载资格。\n\n前置与边界：VEHICLE_SLOT 料车和启用装载位；不能用于无装载位车。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 装车\n扫描载具上的库位号，查询该库位及所属载具，并校验是否可装载。\n\nslotCode 与固定 locationCode 分开。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n2026-10-21.1：父料车规格停用时不返回允许装载资格；装载位占用和未结算任务引用也会影响资格。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n查询有装载位料车的真实槽位、占用箱及装载资格。\n\n前置与边界：VEHICLE_SLOT 料车和启用装载位；不能用于无装载位车。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 装车\n扫描载具上的库位号，查询该库位及所属载具，并校验是否可装载。\n\nslotCode 与固定 locationCode 分开。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n2026-10-21.1：父料车规格停用时不返回允许装载资格；装载位占用和未结算任务引用也会影响资格。"
       }
     },
     "/api/v1/business/nari-logistics/traffic/areas": {
@@ -30151,8 +30264,8 @@
         "x-source-features": [
           "交通管制"
         ],
-        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n分页查询启用、未归档的本地交管区域，按区域码排序，支持关键词／状态筛选。\n\n前置与边界：交管 V70／V71 已应用、区域已核对启用；不从调度复制区域主数据。\n\n仅启用且未归档区域进入 PDA 列表；默认 page=1、size=20，size 最大 200，按 areaCode、id 升序。areaCode 为物流维护、两调度共用的标识。\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 交通管制\n按区域编号或名称及状态查询区域，展示编号、名称、空闲或占用状态、最后操作人及时间。\n\n默认 areaCode ASC；空闲固定显示锁定，占用固定显示释放；提交时后端校验登录、业务状态与最新版本，失败返回明确原因。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n分页查询启用、未归档的本地交管区域，按区域码排序，支持关键词／状态筛选。\n\n前置与边界：交管 V70／V71 已应用、区域已核对启用；不从调度复制区域主数据。\n\n仅启用且未归档区域进入 PDA 列表；默认 page=1、size=20，size 最大 200，按 areaCode、id 升序。areaCode 为物流维护、两调度共用的标识。\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 交通管制\n按区域编号或名称及状态查询区域，展示编号、名称、空闲或占用状态、最后操作人及时间。\n\n默认 areaCode ASC；空闲固定显示锁定，占用固定显示释放；提交时后端校验登录、业务状态与最新版本，失败返回明确原因。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。"
       }
     },
     "/api/v1/business/nari-logistics/shipping/objects": {
@@ -30232,8 +30345,8 @@
           "成品发货"
         ],
         "x-behavior-revision": "2026-10-29.2",
-        "description": "2026-10-29.2用户确认：库房发货同箱允许多个L单及不同物料、批次、订单；按实际逐板明细返回和重建，不要求箱级三项同质。箱级每项摘要仅在该属性全箱唯一时填写，多值置空，数量按去重后的实际板件计算。原始WMS三列快照保留全部L单及重复行，清理前仍复核原始多重集。相同板件跨箱或不同lCode的来源冲突、坏码、范围外绑定、版本及任务保护继续拒绝。查询不写入／不清理；本轮仅源码及隔离测试，未对真实WMS执行提交或清理。\n\n当前实现（2026-10-15.4）：本地查询已实现，需WMS独立加密配置和兼容专有驱动。识别BOX／两类料车／绑定容器的位置，固定箱范围后从mes_material_records按boxCode参数化读取boxCode、lCode、mesMaterialCode，不加status或lCode过滤。前后复核LES范围及聚合版本，不跨网络持有本地锁；不清LES关系、不删除WMS。\n\n物料、批次、订单从实际唯一码解析，每码1件；完全相同的重复来源行展示去重，原始多重集留给提交复核。同一码跨箱或lCode冲突、坏码整体拒绝；同箱允许多个L单及不同物料、批次和订单。名称／单位无可靠来源则省略，不额外调用MES名称查询。某箱无本次WMS内容时展示零数并不给整批提交资格，不回退LES历史。\n\n查询不代表已经发料；提交仍重新取WMS并校验当前版本。运行接口保留登录、角色只控制页面／路由；待现场联调及联合评审。\n\n2026-10-21.1：OPERATION业务单据规则未就绪时资格不可用；查询不消耗编号。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "2026-10-29.2用户确认：库房发货同箱允许多个L单及不同物料、批次、订单；按实际逐板明细返回和重建，不要求箱级三项同质。箱级每项摘要仅在该属性全箱唯一时填写，多值置空，数量按去重后的实际板件计算。原始WMS三列快照保留全部L单及重复行，清理前仍复核原始多重集。相同板件跨箱或不同lCode的来源冲突、坏码、版本变化或业务保护冲突继续拒绝。2026-12-28 起以 WMS 本次逐码分拣为准。查询检查原箱保护并提示箱号和数量，提交复核后仅迁移命中板件，保留原箱其余明细和绑定历史。查询不写入／不清理；本轮仅源码及隔离测试，未对真实WMS执行提交或清理。\n\n当前实现（2026-10-15.4）：本地查询已实现，需WMS独立加密配置和兼容专有驱动。识别BOX／两类料车／绑定容器的位置，固定箱范围后从mes_material_records按boxCode参数化读取boxCode、lCode、mesMaterialCode，不加status或lCode过滤。前后复核LES范围及聚合版本，不跨网络持有本地锁；不清LES关系、不删除WMS。\n\n物料、批次、订单从实际唯一码解析，每码1件；完全相同的重复来源行展示去重，原始多重集留给提交复核。同一码跨箱或lCode冲突、坏码整体拒绝；同箱允许多个L单及不同物料、批次和订单。名称／单位无可靠来源则省略，不额外调用MES名称查询。某箱无本次WMS内容时展示零数并不给整批提交资格，不回退LES历史。\n\n查询不代表已经发料；提交仍重新取WMS并校验当前版本。运行接口保留登录、角色只控制页面／路由；待现场联调及联合评审。\n\n2026-10-21.1：OPERATION业务单据规则未就绪时资格不可用；查询不消耗编号。"
       }
     },
     "/api/v1/business/nari-logistics/receiving/tasks": {
@@ -30337,8 +30450,8 @@
           "runtimeShapeChanged": false,
           "uiReviewStatus": "PENDING_FRONTEND_REVIEW"
         },
-        "description": "2026-11-19已确认：单箱或整车缴库成功即进入待接收清单，允许人员直接确认，不依赖运输任务。按原成功箱范围、当前内容及版本校验；任务/预占/未知保护保持。直接入口用applicationId；显式taskId旧入口兼容。独立App须适配，尚未部署。\n2026-11-19不予上架增量：同一申请/旧任务无剩余箱且全不予上架时status=NOT_SHELVED；接收与不予上架混合处理完为PROCESSED；实际全部接收仍RECEIVED。其他原状态保持。已不予上架箱eligibility=false，不能再次接收；receivedBoxCount不包含不予上架。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "2026-11-19已确认：单箱或整车缴库成功即进入待接收清单，允许人员直接确认，不依赖运输任务。按原成功箱范围、当前内容及版本校验；任务/预占/未知保护保持。直接入口用applicationId；显式taskId旧入口兼容。独立App须适配，尚未部署。\n2026-11-19不予上架增量：同一申请/旧任务无剩余箱且全不予上架时status=NOT_SHELVED；接收与不予上架混合处理完为PROCESSED；实际全部接收仍RECEIVED。其他原状态保持。已不予上架箱eligibility=false，不能再次接收；receivedBoxCount不包含不予上架。"
       }
     },
     "/api/v1/business/nari-logistics/receiving/pending-tasks": {
@@ -30452,8 +30565,8 @@
           "runtimeShapeChanged": false,
           "uiReviewStatus": "PENDING_FRONTEND_REVIEW"
         },
-        "description": "2026-11-19已确认：单箱或整车缴库成功即进入待接收清单，允许人员直接确认，不依赖运输任务。按原成功箱范围、当前内容及版本校验；任务/预占/未知保护保持。直接入口用applicationId；显式taskId旧入口兼容。独立App须适配，尚未部署。\n2026-11-19不予上架增量：待接收范围同时排除已接收及不予上架箱；receivedBoxCount仍只统计实际接收。尚有剩余箱才进入清单。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "2026-11-19已确认：单箱或整车缴库成功即进入待接收清单，允许人员直接确认，不依赖运输任务。按原成功箱范围、当前内容及版本校验；任务/预占/未知保护保持。直接入口用applicationId；显式taskId旧入口兼容。独立App须适配，尚未部署。\n2026-11-19不予上架增量：待接收范围同时排除已接收及不予上架箱；receivedBoxCount仍只统计实际接收。尚有剩余箱才进入清单。"
       }
     },
     "/api/v1/business/nari-logistics/receiving/not-shelving/options": {
@@ -30813,8 +30926,8 @@
           "板件扫码绑箱",
           "板件快捷绑箱"
         ],
-        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n按板件码解析物料编码、批次和订单，查询当前有效绑箱。materialName 优先使用绑定快照，缺失或尚未绑定时按生产订单查询 MES 产品名称。\n\n前置与边界：33～128 位合法板件唯一码。MES 未启用、查无名称或查询失败时名称可为空，扫码资格仍按原规则返回。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 板件扫码绑箱\n仅按 panelCode 查询板件、物料、订单及当前绑定信息；不接收目标箱码，不建立绑定。eligibility 只表达板件自身是否可用于绑箱，不包含与某个目标箱的校验。\n\n### 板件快捷绑箱\n扫描板件唯一码取得订单号，供快捷绑箱使用；订单号也可手动填写。最终绑箱提交时由后端校验目标箱、板件状态、关系及版本。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n按板件码解析物料编码、批次和订单，查询当前有效绑箱。materialName 优先使用绑定快照，缺失或尚未绑定时按生产订单查询 MES 产品名称。\n\n前置与边界：33～128 位合法板件唯一码。MES 未启用、查无名称或查询失败时名称可为空，扫码资格仍按原规则返回。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 板件扫码绑箱\n仅按 panelCode 查询板件、物料、订单及当前绑定信息；不接收目标箱码，不建立绑定。eligibility 只表达板件自身是否可用于绑箱，不包含与某个目标箱的校验。\n\n### 板件快捷绑箱\n扫描板件唯一码取得订单号，供快捷绑箱使用；订单号也可手动填写。最终绑箱提交时由后端校验目标箱、板件状态、关系及版本。"
       }
     },
     "/api/v1/business/nari-logistics/order-calls/candidates": {
@@ -30895,8 +31008,8 @@
           }
         },
         "x-runtime-operation-id": "nariOrderCallsCandidatesQuery",
-        "description": "### 当前实现（2026-10-15.1）\n状态：部分实现。\n\n按目标 SOURCE 与箱订单查候选；铆接校验本地 NOT_RIVETED，治具按适用订单及 READY 匹配。\n\n前置与边界：无需生产计划或 MES 订单主表；当前候选只含直接处于来源位置的箱，车上取箱／接力待接入。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n按箱关联的生产订单匹配；目标位置决定合法取料范围和业务条件，不能仅按全库同订单箱返回。铆接场景须符合未铆接要求；焊接场景不把铆接状态作为通用过滤条件。返回完整候选供多选，不自动选全、不创建任务、不占用箱。目标位置当前有箱不等于可立即送料；可排队，不能占用时强行送入。人工叫料不要求生产计划或独立订单存在性校验，有该订单可用箱即可。接收位置不存在返回 404；没有匹配箱返回空候选及不可操作原因，不以“订单不存在”返回 404。已分配或占用的箱通过 eligibility 解释。具体配置关联、容量上限待评审。\n\n2026-10-21.1：候选及整体eligibility反馈OPERATION与TASK规则就绪情况；缺失或停用时不可提交，查询不消耗编号。普通回执无需规则，但订单叫料单及运输任务仍需后端业务编号。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 当前实现（2026-10-15.1）\n状态：部分实现。\n\n按目标 SOURCE 与箱订单查候选；铆接校验本地 NOT_RIVETED，治具按适用订单及 READY 匹配。\n\n前置与边界：无需生产计划或 MES 订单主表；当前候选只含直接处于来源位置的箱，车上取箱／接力待接入。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n按箱关联的生产订单匹配；目标位置决定合法取料范围和业务条件，不能仅按全库同订单箱返回。铆接场景须符合未铆接要求；焊接场景不把铆接状态作为通用过滤条件。返回完整候选供多选，不自动选全、不创建任务、不占用箱。目标位置当前有箱不等于可立即送料；可排队，不能占用时强行送入。人工叫料不要求生产计划或独立订单存在性校验，有该订单可用箱即可。接收位置不存在返回 404；没有匹配箱返回空候选及不可操作原因，不以“订单不存在”返回 404。已分配或占用的箱通过 eligibility 解释。具体配置关联、容量上限待评审。\n\n2026-10-21.1：候选及整体eligibility反馈OPERATION与TASK规则就绪情况；缺失或停用时不可提交，查询不消耗编号。普通回执无需规则，但订单叫料单及运输任务仍需后端业务编号。"
       }
     },
     "/api/v1/business/nari-logistics/logistics/tasks/{taskId}/cancellation": {
@@ -30985,9 +31098,9 @@
           "note": "内部检查点不等于已暴露响应字段；不得依赖中文message判别恢复动作。"
         },
         "x-app-handoff": "业务说明/PDA接口实现情况汇总.md#运输单管理",
+        "x-pda-generated-input": true,
         "description": "使用原 requestId 查询该次取消，展示 reason。斯坦德 12605 显示 FAILED，通信结果不确定时保留 UNKNOWN。此查询不会调用厂商。",
-        "x-contract-status": "LOCAL_CANDIDATE_REVIEW_PENDING",
-        "x-pda-generated-input": true
+        "x-contract-status": "LOCAL_CANDIDATE_REVIEW_PENDING"
       }
     },
     "/api/v1/business/nari-logistics/logistics/tasks/unfinished": {
@@ -31113,7 +31226,17 @@
             "required": true,
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "起点地标码。单扫既有绑定的作业对象仍兼容。"
+          },
+          {
+            "name": "vehicleCode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "补扫或重扫的料车码，传入时 scanCode 必须使用起点停车点编码。"
           }
         ],
         "responses": {
@@ -31183,8 +31306,9 @@
           "freeze": "2026-11-16 本次returnLineSideEligibility增量冻结；其他范围状态保持"
         },
         "x-floor4-local-implementation": "IMPLEMENTED_RUNTIME_CANDIDATE",
-        "description": "2026-12-25 普通运输候选修订：destinations 仅返回符合配置且当前空闲的地标。已占用、已预占、绑定容器、传感器有物、状态未知或缺失的地标均不显示。无空位时 destinations 为空数组，eligibility.allowed 为 false，展示 reason。提交时仍复核目标，回线边库资格独立判断。\n\n2026-11-20人工接收修订：四楼全部由员工确认，包括AGV送达。AGV完成只更新送达，不自动入库/解绑/产生外部待办；已送达待收显示WAITING_RECEIPT，可用原预检/单箱确认或新批量入口。新记录inboundMode=MANUAL，原预期deliveryMode和运输taskId保留。历史已入库不追溯。\n\n2026-11-16.1：新增returnLineSideEligibility，扫码成功后前端据allowed置灰回库按钮，禁用时展示reason；判断包含实时空位及预占，提交仍重新校验。本次增量已由用户确认冻结，独立前端适配验收待执行。\n\n### 当前实现（2026-10-15.1）\n状态：部分实现。\n\n解析容器／位置码和可信起点，展开 TARGET 候选；当前只支持地面容器，车上取箱不授予创建资格。\n\n前置与边界：位置库关联、品牌／规格／工厂、可信有物状态；车上取放和高低车接力待协议。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n扫描载具、料箱或业务位置，由后端按 scanCode 唯一识别对象与实际起始位置，歧义或无有效关联明确失败。候选按业务基准位置的 SOURCE／TARGET 存储区关联展开其下真实 NariLocation，再按用途、产线、规格、占用／预占及业务资格筛选。回线边库采用 TARGET 和运行用途选择库类别，不使用 BOX_TARGET／FIXTURE_TARGET 或独立点对点关系。 后端按实际搬运对象和业务确定品牌：位置箱作业使用位置唯一 agvVendor，同品牌高／低车由调度选择；当前整车运输使用 STANDARD。停车点上的车与车上箱是不同搬运对象，海康取放箱不得改成斯坦德搬整车。位置配置缺失／无法识别对象或不支持组合时明确失败，不采用默认品牌。 taskType 固定 GENERAL，前端仅回传查询结果，服务端校验；已取消工艺路线任务类型，模型不保存单值类型字段。普通与附带空框仍由不同调度接口处理，dispatchMode 独立表达。 完整候选一致读取、不分页；查询不改关系，目标由员工选择，最终提交重新校验。 位置支持多用途配置，筛选后按位置去重，不重复派单。\n\n2026-10-21.1：缴库处理中或已缴库冻结的箱不允许普通物流运输，已缴库箱使用缴库运输专用流程；TASK编码规则缺失、停用或无法预览时eligibility.allowed=false。查询不消耗编号。\n2026-11-18修订：3F库房整车发货至4F指定LINE_SIDE_INBOUND地标时自动关联发货箱及物料，无需选箱或提交lineSideInbound；入库范围由后端固定，可信完成仅登记送达，员工确认后才正式入库。来源诊断只读，分拣未接入，原回库资格保持。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "先传 scanCode 查起点。requiresVehicleScan=true 时无 object，eligibility.allowed=false 仍展示候选，允许预选，禁止提交。补扫或重扫使用相同起点和 vehicleCode 刷新，查询不写绑定。按 floorCode、storageCode、locationCode 联动，展示 floorName、storageName、locationName。预选目标仍在最新候选时才保留。无推荐时不返回 recommendedDestination。 补扫料车使用指定目标模式，回线边资格独立判断。",
+        "x-pda-workflow": "preview-confirm-task"
       }
     },
     "/api/v1/business/nari-logistics/logistics/cancellable-tasks": {
@@ -31295,8 +31419,8 @@
           "responseStructureChanged": false,
           "note": "内部检查点不等于已暴露响应字段；不得依赖中文message判别恢复动作。"
         },
-        "description": "2026-10-19核对：当前实现存在契约偏差，尚未按已确认的“列表只展示当前允许取消的任务、按钮固定显示”完成筛选。实际SQL只筛settled_time IS NULL，可包含发送未知、未决取消、已终结但未结算、FLOW等当前不支持取消的任务；不能把该实现偏差冻结为业务已同意“全部未结算”。\n现有响应没有cancelEligibility／不可取消原因字段。前端维持固定按钮并由提交校验作为暂行方案，不自行按品牌／状态推导。本地需继续修正后端清单筛选，并始终在提交时重新校验并发变化；无需因此新增前端权限规则。\n当前keyword匹配task_no、origin_location_code、destination_location_code，不支持旧段所写容器码／AGV编号或名称；实际按id DESC排序。容器／AGV检索与原展示要求的差异应另行补齐或联合确认，不在本次说明修订中冒称已实现。\n\n认证：运行接口只检查登录；角色菜单控制前端页面和路由。请求与成功响应保持；本次未联合冻结。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "2026-10-19核对：当前实现存在契约偏差，尚未按已确认的“列表只展示当前允许取消的任务、按钮固定显示”完成筛选。实际SQL只筛settled_time IS NULL，可包含发送未知、未决取消、已终结但未结算、FLOW等当前不支持取消的任务；不能把该实现偏差冻结为业务已同意“全部未结算”。\n现有响应没有cancelEligibility／不可取消原因字段。前端维持固定按钮并由提交校验作为暂行方案，不自行按品牌／状态推导。本地需继续修正后端清单筛选，并始终在提交时重新校验并发变化；无需因此新增前端权限规则。\n当前keyword匹配task_no、origin_location_code、destination_location_code，不支持旧段所写容器码／AGV编号或名称；实际按id DESC排序。容器／AGV检索与原展示要求的差异应另行补齐或联合确认，不在本次说明修订中冒称已实现。\n\n认证：运行接口只检查登录；角色菜单控制前端页面和路由。请求与成功响应保持；本次未联合冻结。"
       }
     },
     "/api/v1/business/nari-logistics/locations/status": {
@@ -31432,7 +31556,8 @@
             "required": true,
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "L1"
           }
         ],
         "responses": {
@@ -31494,8 +31619,8 @@
         "x-source-features": [
           "位置绑定"
         ],
-        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n分别返回绑定资格、解绑资格及关联任务，支持先取消再刷新后解绑。\n\n前置与边界：位置资料及运行状态；取消受理不等于可立即解绑。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 位置绑定\n扫描库位后查询库位信息和当前绑定的载具或料箱，判断能否继续绑定新容器。\n\n当前候选沿附件单容器占位语义。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n人员先通过既有位置查询获得 relatedTasks 及 unbindEligibility。有关联任务时提示，人员确认后逐项调用已有 taskId/cancel 接口，自动附当前 unbindContext；ACCEPTED 只表示处理中，沿已有 taskId/cancellation 按原取消 requestId 查询。FAILED／UNKNOWN 或未结算时不提交解绑。全部关联任务可信终结且实物核对允许后，重新查询当前位置、容器及最新版本，用新的解绑 requestId 提交原解绑接口。后端再次检查占用对应关系、全体阻塞及业务保护，未满足返回业务失败，版本变化返回 409；没有自动取消副作用。取消成功但尚未解绑时，保留本次对应占用关系的自动任务抑制，不以超时盲目解除；重新绑定后按新关系重新评价。取消接口权限保留，不因位置解绑权限自动获得取消权限。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "独立位置管理接口。普通整车任务与缴库发起无需调用此接口，使用各自的 options 查询和 tasks 建单。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n分别返回绑定资格、解绑资格及关联任务，支持先取消再刷新后解绑。\n\n前置与边界：位置资料及运行状态；取消受理不等于可立即解绑。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 位置绑定\n扫描库位后查询库位信息和当前绑定的载具或料箱，判断能否继续绑定新容器。\n\n当前候选沿附件单容器占位语义。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n人员先通过既有位置查询获得 relatedTasks 及 unbindEligibility。有关联任务时提示，人员确认后逐项调用已有 taskId/cancel 接口，自动附当前 unbindContext；ACCEPTED 只表示处理中，沿已有 taskId/cancellation 按原取消 requestId 查询。FAILED／UNKNOWN 或未结算时不提交解绑。全部关联任务可信终结且实物核对允许后，重新查询当前位置、容器及最新版本，用新的解绑 requestId 提交原解绑接口。后端再次检查占用对应关系、全体阻塞及业务保护，未满足返回业务失败，版本变化返回 409；没有自动取消副作用。取消成功但尚未解绑时，保留本次对应占用关系的自动任务抑制，不以超时盲目解除；重新绑定后按新关系重新评价。取消接口权限保留，不因位置解绑权限自动获得取消权限。"
       }
     },
     "/api/v1/business/nari-logistics/locations/container-candidates": {
@@ -31512,7 +31637,8 @@
             "required": true,
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "V1"
           }
         ],
         "responses": {
@@ -31574,8 +31700,8 @@
         "x-source-features": [
           "位置绑定"
         ],
-        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n按台账识别容器，核对固定位置、装载及任务占用，不按前缀猜测类型。\n\n前置与边界：唯一容器码及启用台账／规格／工厂。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 位置绑定：扫描载具或料箱\n页面流程为先扫位置，再扫载具/料箱，最后确认绑定。本接口只承担第二步，仅接收 scanCode，由后端在载具和料箱范围按编码识别类型并返回容器信息及自身可绑定状态；不接收 locationCode 或 scanType，不依赖前一次位置查询的隐式会话状态。\n\n无匹配容器返回 404；无法唯一识别时返回 HTTP 400 / code=40000 和明确原因，不能默认选择某一类型或第一条记录。eligibility 只表示不依赖目标位置的容器自身资格，不承诺可以绑定到某个具体位置；不可用时返回 allowed=false 和可展示 reason。\n\n页面保留第一步查询的位置及版本，使用本接口返回的 containerType、containerCode、version 在最后一步提交绑定。最终绑定接口校验目标位置存在且为空、容器与位置的绑定规则、当前关系及双方版本。扫码查询不建立绑定、不预占位置。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "独立位置管理接口。普通整车任务与缴库发起无需调用此接口，使用各自的 options 查询和 tasks 建单。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n按台账识别容器，核对固定位置、装载及任务占用，不按前缀猜测类型。\n\n前置与边界：唯一容器码及启用台账／规格／工厂。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 位置绑定：扫描载具或料箱\n页面流程为先扫位置，再扫载具/料箱，最后确认绑定。本接口只承担第二步，仅接收 scanCode，由后端在载具和料箱范围按编码识别类型并返回容器信息及自身可绑定状态；不接收 locationCode 或 scanType，不依赖前一次位置查询的隐式会话状态。\n\n无匹配容器返回 404；无法唯一识别时返回 HTTP 400 / code=40000 和明确原因，不能默认选择某一类型或第一条记录。eligibility 只表示不依赖目标位置的容器自身资格，不承诺可以绑定到某个具体位置；不可用时返回 allowed=false 和可展示 reason。\n\n页面保留第一步查询的位置及版本，使用本接口返回的 containerType、containerCode、version 在最后一步提交绑定。最终绑定接口校验目标位置存在且为空、容器与位置的绑定规则、当前关系及双方版本。扫码查询不建立绑定、不预占位置。"
       }
     },
     "/api/v1/business/nari-logistics/loading/boxes": {
@@ -31654,8 +31780,9 @@
         "x-source-features": [
           "装车"
         ],
-        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n查询料箱当前位置、现有箱车关系和是否可装载。\n\n前置与边界：有效料箱；固定位置绑定或既有装载会阻止重复装车。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 装车\n扫描箱码后识别料箱，校验当前装载关系及是否允许装车。\n\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n新增确认规则：料箱直接绑定料车与库位装载互斥。存在有效直接关系时装车查询返回 eligibility.allowed=false 并提示；批量装车提交也必须原子复核并拒绝，不隐式解除直接关系。与直接绑定写入共用锁定及互斥规则，防止并发产生两种关系。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "本次扫码在 data.box 返回 materialQuantity（有效板件数量合计）和 orderNos（去掉空白并去重的非空生产订单号）。空箱为 0 和 []。仅将通过资格校验及必要换车确认的箱放入待绑定列表，按箱码去重，跨箱合并订单号后计数。确认后刷新 /vehicles/load-summary。\n\n### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n查询料箱当前位置、现有箱车关系和是否可装载。\n\n前置与边界：有效料箱；固定位置绑定或既有装载会阻止重复装车。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 装车\n扫描箱码后识别料箱，校验当前装载关系及是否允许装车。\n\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n新增确认规则：料箱直接绑定料车与库位装载互斥。存在有效直接关系时装车查询返回 eligibility.allowed=false 并提示；批量装车提交也必须原子复核并拒绝，不隐式解除直接关系。与直接绑定写入共用锁定及互斥规则，防止并发产生两种关系。",
+        "x-contract-status": "CANDIDATE_REVIEW_PENDING"
       }
     },
     "/api/v1/business/nari-logistics/line-side/inbounds/{id}": {
@@ -32088,8 +32215,8 @@
         "x-source-features": [
           "呼叫空载具"
         ],
-        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n从目标 SOURCE 库筛选斯坦德停车点、已确认 EMPTY 且无装载／任务的料车。\n\n前置与边界：可信空车状态、停车点品牌与规格配置；UNKNOWN 不当作空车。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 呼叫空载具\n扫描目标位置后查询可选起始位置及各位置上的空载具，提供三级位置层级；一个起始位置最多对应一个空载具。\n\n仅查询可选起点，不预占载具。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n仅返回当前扫描对象、任务类型及业务规则允许的完整候选，不是全库位置列表。候选不分页、不截断，前端用完整数组构建楼层/区域/库位三级级联；服务端按 floorCode、areaCode、locationCode 升序稳定排序，位置编码去重。一次响应内候选层级及关联对象须一致；无法完整取得时返回失败，不以部分列表成功返回。重新扫描或查询条件变化后丢弃旧响应并重置选择。提交时服务端复核位置、载具及资格，不因查询时可选而跳过校验。 origins 非空时默认选中响应数组第一项；切换起始位置时同步替换该项关联 vehicle（编码、版本及展示信息），载具信息在选择框外展示。无候选时不选中、不显示旧载具，禁止提交。\n\n2026-10-21.1：TASK编码规则未配置、停用或无法预览时返回受控409；查询不消耗编号。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n从目标 SOURCE 库筛选斯坦德停车点、已确认 EMPTY 且无装载／任务的料车。\n\n前置与边界：可信空车状态、停车点品牌与规格配置；UNKNOWN 不当作空车。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 呼叫空载具\n扫描目标位置后查询可选起始位置及各位置上的空载具，提供三级位置层级；一个起始位置最多对应一个空载具。\n\n仅查询可选起点，不预占载具。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n仅返回当前扫描对象、任务类型及业务规则允许的完整候选，不是全库位置列表。候选不分页、不截断，前端用完整数组构建楼层/区域/库位三级级联；服务端按 floorCode、areaCode、locationCode 升序稳定排序，位置编码去重。一次响应内候选层级及关联对象须一致；无法完整取得时返回失败，不以部分列表成功返回。重新扫描或查询条件变化后丢弃旧响应并重置选择。提交时服务端复核位置、载具及资格，不因查询时可选而跳过校验。 origins 非空时默认选中响应数组第一项；切换起始位置时同步替换该项关联 vehicle（编码、版本及展示信息），载具信息在选择框外展示。无候选时不选中、不显示旧载具，禁止提交。\n\n2026-10-21.1：TASK编码规则未配置、停用或无法预览时返回受控409；查询不消耗编号。"
       }
     },
     "/api/v1/business/nari-logistics/boxes/materials": {
@@ -32188,8 +32315,8 @@
           "runtimeShapeChanged": false,
           "uiReviewStatus": "PENDING_FRONTEND_REVIEW"
         },
-        "description": "2026-10-29.2用户确认：库房发货同箱允许多个L单及不同物料、批次、订单；按实际逐板明细返回和重建，不要求箱级三项同质。箱级每项摘要仅在该属性全箱唯一时填写，多值置空，数量按去重后的实际板件计算。原始WMS三列快照保留全部L单及重复行，清理前仍复核原始多重集。相同板件跨箱或不同lCode的来源冲突、坏码、范围外绑定、版本及任务保护继续拒绝。查询不写入／不清理；本轮仅源码及隔离测试，未对真实WMS执行提交或清理。\n\n当前实现（2026-10-15.4）：SHIPPING分支已接入WMS mes_material_records按箱码读取，返回sourceSystem=WMS、实际逐板码及解析属性；查询不写LES、不删除WMS。其余场景继续读取对应LES真实当前／冻结快照。来源失败不返回部分结果，缺名称／单位省略。\n\n认证：运行接口只检查登录；角色控制页面及路由。请求及响应结构保持。\n\n### 2026-11-18 收货入口复用\n原3楼接收可沿context=RECEIVING查询，已有receiving/tasks.boxes[].materials时直接展示。4楼使用preview或历史detail中的固定materials，不新增4楼context枚举，不将当前绑定或已清空WMS作为历史依据。\n对接说明：业务说明/物料接收入口复用与前端对接.md。本次仅说明调整，无新增运行参数或DTO。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "2026-10-29.2用户确认：库房发货同箱允许多个L单及不同物料、批次、订单；按实际逐板明细返回和重建，不要求箱级三项同质。箱级每项摘要仅在该属性全箱唯一时填写，多值置空，数量按去重后的实际板件计算。原始WMS三列快照保留全部L单及重复行，清理前仍复核原始多重集。相同板件跨箱或不同lCode的来源冲突、坏码、版本变化或业务保护冲突继续拒绝。2026-12-28 起以 WMS 本次逐码分拣为准。查询检查原箱保护并提示箱号和数量，提交复核后仅迁移命中板件，保留原箱其余明细和绑定历史。查询不写入／不清理；本轮仅源码及隔离测试，未对真实WMS执行提交或清理。\n\n当前实现（2026-10-15.4）：SHIPPING分支已接入WMS mes_material_records按箱码读取，返回sourceSystem=WMS、实际逐板码及解析属性；查询不写LES、不删除WMS。其余场景继续读取对应LES真实当前／冻结快照。来源失败不返回部分结果，缺名称／单位省略。\n\n认证：运行接口只检查登录；角色控制页面及路由。请求及响应结构保持。\n\n### 2026-11-18 收货入口复用\n原3楼接收可沿context=RECEIVING查询，已有receiving/tasks.boxes[].materials时直接展示。4楼使用preview或历史detail中的固定materials，不新增4楼context枚举，不将当前绑定或已清空WMS作为历史依据。\n对接说明：业务说明/物料接收入口复用与前端对接.md。本次仅说明调整，无新增运行参数或DTO。"
       }
     },
     "/api/v1/business/nari-logistics/boxes/details": {
@@ -32343,8 +32470,8 @@
           "板件快捷绑箱",
           "板件解绑"
         ],
-        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n查询有效绑定、箱版本及实际 contentState，不能由空列表推断空箱。bindings[].materialName 优先返回绑定快照，缺失时按不同生产订单批量查询 MES。名称仅补入此次响应，最长 128 字符，查不到时可为空。\n\n前置与边界：容器台账、规格、运行状态。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 板件扫码绑箱\n扫描箱码后查询料箱信息、已绑定板件及数量，用于提示是否一键解绑和展示已有明细。\n\n### 板件快捷绑箱\n判断料箱是否为空；非空箱允许同绑定方式追加；逐板／数量两种方式不能在同一装箱周期混用，切换方式须先解除现有全部内容。普通生产箱保持同物料、批次、订单，仅缴库尾单允许混装。\n\n### 板件解绑\n扫描料箱后取得全部已绑定板件，供查看、勾选和扫码匹配。\n\n全部解绑按整个箱的版本与关系处理。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n指定箱或载具范围全量查询，不接受 page/size 或全量开关，不按 20/200 条截断；空集合返回 []。服务端保证一次响应的容器、装载、物料、版本和汇总属于一致读取结果；无法取得完整一致结果时返回失败，不返回部分成功。前端取得成功结果后才执行本地扫码匹配。写入仍校验最新版本。\n\n2026-10-21.1：资格同时按容器规格FIXTURE_BOX和实际runtimeUsage判断；尚未初始化的治具箱也不允许绑定板件。普通绑定不依赖nari.numbering.operation-rule。",
-        "x-pda-generated-input": true
+        "x-pda-generated-input": true,
+        "description": "### 当前实现（2026-10-15.1）\n状态：本地逻辑已实现（须满足前置）。\n\n查询有效绑定、箱版本及实际 contentState，不能由空列表推断空箱。bindings[].materialName 优先返回绑定快照，缺失时按不同生产订单批量查询 MES。名称仅补入此次响应，最长 128 字符，查不到时可为空。\n\n前置与边界：容器台账、规格、运行状态。\n\n\n认证：运行接口只检查登录；角色菜单仅用于前端页面及路由。下列保留原业务契约说明；实现可用范围以本节为准。\n\n### 板件扫码绑箱\n扫描箱码后查询料箱信息、已绑定板件及数量，用于提示是否一键解绑和展示已有明细。\n\n### 板件快捷绑箱\n判断料箱是否为空；非空箱允许同绑定方式追加；逐板／数量两种方式不能在同一装箱周期混用，切换方式须先解除现有全部内容。普通生产箱保持同物料、批次、订单，仅缴库尾单允许混装。\n\n### 板件解绑\n扫描料箱后取得全部已绑定板件，供查看、勾选和扫码匹配。\n\n全部解绑按整个箱的版本与关系处理。\n\n联合评审／冻结状态见本文件 info；业务规则仍由后端再次校验。\n\n指定箱或载具范围全量查询，不接受 page/size 或全量开关，不按 20/200 条截断；空集合返回 []。服务端保证一次响应的容器、装载、物料、版本和汇总属于一致读取结果；无法取得完整一致结果时返回失败，不返回部分成功。前端取得成功结果后才执行本地扫码匹配。写入仍校验最新版本。\n\n2026-10-21.1：资格同时按容器规格FIXTURE_BOX和实际runtimeUsage判断；尚未初始化的治具箱也不允许绑定板件。普通绑定不依赖nari.numbering.operation-rule。"
       }
     },
     "/api/v1/bootstrap/modules": {
@@ -33064,6 +33191,354 @@
           "dto": "DFP.LES.Service/LES/DTO/HiKRobotRequest.cs",
           "positionPolicy": "Reference format documented in examples; foundation runtime retains existing raw logistics-code policy"
         }
+      }
+    },
+    "/api/v1/business/nari-logistics/boxes/bindings/transfer-by-codes": {
+      "post": {
+        "tags": [
+          "一、常规作业 / 板件扫码绑箱"
+        ],
+        "summary": "PDA 逐码绑箱，确认后转移已绑定板件",
+        "description": "至少一项指定原箱。首次仅预览，确认时使用新 requestId、原明细和版本、凭据及明确的转箱和混料选择。整批原子提交。 全部为新增板件时继续使用 bind-by-codes。转箱预览返回 CONFIRMATION_REQUIRED，逐项展示 items[].fromBoxCode 和目标 boxCode。操作人确认后原样提交 items、boxCode、version 和 confirmationToken，使用新 requestId 并传 confirmTransfer=true，混料时需另确认 confirmMixed=true。仅 SUCCESS 表示写入完成。超时使用同阶段原请求重试。",
+        "operationId": "nari_boxes_bindings_transfer_by_codes",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NariPanelTransferRequest"
+              },
+              "examples": {
+                "预览": {
+                  "value": {
+                    "requestId": "6f6b2cbc-aef5-42bb-a229-806b1ad745da",
+                    "boxCode": "B2",
+                    "version": 1,
+                    "items": [
+                      {
+                        "panelCode": "000000123XYZ001234ABCDEFG00001234",
+                        "fromBoxCode": "B1"
+                      },
+                      {
+                        "panelCode": "000000123XYQ001234ABCDEFG00001234"
+                      }
+                    ]
+                  }
+                },
+                "确认": {
+                  "value": {
+                    "requestId": "1c8ad864-fab8-4b0d-8e74-a170959d01ab",
+                    "boxCode": "B2",
+                    "version": 1,
+                    "items": [
+                      {
+                        "panelCode": "000000123XYZ001234ABCDEFG00001234",
+                        "fromBoxCode": "B1"
+                      },
+                      {
+                        "panelCode": "000000123XYQ001234ABCDEFG00001234"
+                      }
+                    ],
+                    "confirmTransfer": true,
+                    "confirmMixed": false,
+                    "confirmationToken": "REPLACE_WITH_PREVIEW_TOKEN"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "缺少有效登录身份或接入授权。过滤器可直接拒绝请求，响应体不保证为 ApiResult。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultNariPanelTransferReceipt"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "原绑定、版本或确认依据变化，或受到业务保护。刷新核对后重新预览。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "外部服务暂不可用，整批回滚。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          }
+        },
+        "x-contract-status": "后端已发布，待独立前端联调、评审冻结与现场验收。"
+      }
+    },
+    "/api/v1/business/nari-logistics/receiving/application-scan": {
+      "get": {
+        "tags": [
+          "二、库房作业 / 物料接收"
+        ],
+        "summary": "扫任一待接收箱查看整张缴库单",
+        "description": "按缴库成功时的固定明细返回全部箱、物料、处理状态及待确认范围。无待接收申请返回404，多单时指定applicationId。",
+        "operationId": "nari_receiving_application_scan",
+        "parameters": [
+          {
+            "name": "scanCode",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 0
+            }
+          },
+          {
+            "name": "applicationId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "[1-9][0-9]{0,18}"
+            }
+          }
+        ],
+        "responses": {
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "缺少有效登录身份或接入授权。过滤器可直接拒绝请求，响应体不保证为 ApiResult。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultNariReceivingApplicationScan"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "清单、版本或占用冲突，请重新核对",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到对应箱或缴库申请",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          }
+        },
+        "x-contract-status": "后端已发布，待独立前端联调、评审冻结与现场验收。"
+      }
+    },
+    "/api/v1/business/nari-logistics/receiving/confirm-application": {
+      "post": {
+        "tags": [
+          "二、库房作业 / 物料接收"
+        ],
+        "summary": "确认接收同一缴库申请全部待接收箱",
+        "description": "人工核对后提交扫码返回的申请版本及完整 pendingBoxDetailIds。按明细去重防重，不重复缴库。",
+        "operationId": "nari_receiving_confirm_application",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NariReceivingApplicationConfirm"
+              },
+              "example": {
+                "requestId": "8e477045-9d9a-46f0-9405-3cf7ac06fa0e",
+                "applicationId": "128",
+                "scanCode": "B2",
+                "version": 2,
+                "pendingBoxDetailIds": [
+                  "302",
+                  "303"
+                ],
+                "remark": "已核对实物"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "缺少有效登录身份或接入授权。过滤器可直接拒绝请求，响应体不保证为 ApiResult。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultNariReceivingApplicationReceipt"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "清单、版本或占用冲突，请重新核对",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到对应箱或缴库申请",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "外部接收暂不可用，请保留原请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          }
+        },
+        "x-contract-status": "后端已发布，待独立前端联调、评审冻结与现场验收。"
       }
     }
   },
@@ -40371,6 +40846,12 @@
             "type": "string",
             "maxLength": 128,
             "minLength": 1
+          },
+          "bindingSnapshot": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "description": "补扫或重扫料车所得的车位关系快照。建单原样透传，旧的已绑定流程可省略。"
           }
         },
         "required": [
@@ -42796,6 +43277,12 @@
           "destinationMode": {
             "type": "string",
             "pattern": "^(?:SPECIFIED|RETURN_LINE_SIDE)$"
+          },
+          "bindingSnapshot": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "description": "补扫或重扫料车所得的车位关系快照。建单原样透传，旧的已绑定流程可省略。"
           }
         },
         "required": [
@@ -46367,7 +46854,7 @@
           "upperId": {
             "type": "string",
             "maxLength": 128,
-            "minLength": 1
+            "minLength": 0
           },
           "orderKey": {
             "type": "string",
@@ -46420,6 +46907,46 @@
             "minLength": 0
           },
           "doneTime": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 0
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 0
+          },
+          "orderType": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 0
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 0
+          },
+          "notificationEvent": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 0
+          },
+          "riotOrderState": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 0
+          },
+          "priority": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 0
+          },
+          "createTime": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 0
+          },
+          "executeTime": {
             "type": "string",
             "maxLength": 64,
             "minLength": 0
@@ -51728,15 +52255,24 @@
             "format": "int32",
             "maximum": 2147483647,
             "minimum": 0
+          },
+          "bindingSnapshot": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "description": "补扫或重扫料车所得的车位关系快照。建单原样透传，旧的已绑定流程可省略。"
+          },
+          "requiresVehicleScan": {
+            "type": "boolean",
+            "description": "true 表示起点无绑定，只能预选位置，停车点须继续扫料车。此时不返回 object。"
           }
         },
         "required": [
           "boxes",
           "destinations",
           "eligibility",
-          "object",
           "origin",
-          "recommendedDestination",
+          "requiresVehicleScan",
           "taskType",
           "totalMaterialQuantity",
           "vendor"
@@ -51881,12 +52417,26 @@
           "areaCode": {
             "type": "string",
             "maxLength": 128,
-            "minLength": 1
+            "minLength": 1,
+            "description": "物理区域编码，仅辅助展示"
           },
           "areaName": {
             "type": "string",
             "maxLength": 128,
-            "minLength": 1
+            "minLength": 1,
+            "description": "物理区域名称，仅辅助展示"
+          },
+          "storageCode": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "description": "功能区编码，按楼层和此编码分组"
+          },
+          "storageName": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "description": "功能区显示名称"
           }
         },
         "required": [
@@ -51895,7 +52445,9 @@
           "floorCode",
           "floorName",
           "locationCode",
-          "locationName"
+          "locationName",
+          "storageCode",
+          "storageName"
         ]
       },
       "nariWarehouseLogisticsOptionsQuery_WarehouseLogisticsOptionsResponseEligibility": {
@@ -52076,12 +52628,26 @@
           "areaCode": {
             "type": "string",
             "maxLength": 128,
-            "minLength": 1
+            "minLength": 1,
+            "description": "物理区域编码，仅辅助展示"
           },
           "areaName": {
             "type": "string",
             "maxLength": 128,
-            "minLength": 1
+            "minLength": 1,
+            "description": "物理区域名称，仅辅助展示"
+          },
+          "storageCode": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "description": "功能区编码，按楼层和此编码分组"
+          },
+          "storageName": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "description": "功能区显示名称"
           }
         },
         "required": [
@@ -52090,7 +52656,9 @@
           "floorCode",
           "floorName",
           "locationCode",
-          "locationName"
+          "locationName",
+          "storageCode",
+          "storageName"
         ]
       },
       "ApiResultNariWarehouseApplicationsObjectsQuery_BusinessObjectResponse": {
@@ -52987,11 +53555,34 @@
             "format": "int32",
             "maximum": 2147483647,
             "minimum": 1
+          },
+          "materialQuantity": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": 0,
+            "description": "有效板件绑定数量之和，空箱为 0。",
+            "example": 30
+          },
+          "orderNos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1
+            },
+            "description": "当前料箱的非空生产订单号，按首次出现顺序去重，保留前导零。",
+            "example": [
+              "00001234",
+              "00001235"
+            ]
           }
         },
         "required": [
           "boxCode",
           "displayName",
+          "materialQuantity",
+          "orderNos",
           "version"
         ]
       },
@@ -55392,13 +55983,23 @@
             "items": {
               "$ref": "#/components/schemas/nariLogisticsOriginsAndDestinationsQuery_LogisticsOptionsResponseLineSideInboundSourcesItem"
             }
+          },
+          "bindingSnapshot": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "description": "补扫或重扫料车所得的车位关系快照。建单原样透传，旧的已绑定流程可省略。"
+          },
+          "requiresVehicleScan": {
+            "type": "boolean",
+            "description": "true 表示起点无绑定，只能预选位置，停车点须继续扫料车。此时不返回 object。"
           }
         },
         "required": [
           "destinations",
           "eligibility",
-          "object",
           "origin",
+          "requiresVehicleScan",
           "returnLineSideEligibility",
           "taskType",
           "vendor"
@@ -55450,12 +56051,26 @@
           "areaCode": {
             "type": "string",
             "maxLength": 128,
-            "minLength": 1
+            "minLength": 1,
+            "description": "物理区域编码，仅辅助展示"
           },
           "areaName": {
             "type": "string",
             "maxLength": 128,
-            "minLength": 1
+            "minLength": 1,
+            "description": "物理区域名称，仅辅助展示"
+          },
+          "storageCode": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "description": "功能区编码，按楼层和此编码分组"
+          },
+          "storageName": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "description": "功能区显示名称"
           }
         },
         "required": [
@@ -55464,7 +56079,9 @@
           "floorCode",
           "floorName",
           "locationCode",
-          "locationName"
+          "locationName",
+          "storageCode",
+          "storageName"
         ]
       },
       "nariLogisticsOriginsAndDestinationsQuery_LogisticsOptionsResponseEligibility": {
@@ -55678,12 +56295,26 @@
           "areaCode": {
             "type": "string",
             "maxLength": 128,
-            "minLength": 1
+            "minLength": 1,
+            "description": "物理区域编码，仅辅助展示"
           },
           "areaName": {
             "type": "string",
             "maxLength": 128,
-            "minLength": 1
+            "minLength": 1,
+            "description": "物理区域名称，仅辅助展示"
+          },
+          "storageCode": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "description": "功能区编码，按楼层和此编码分组"
+          },
+          "storageName": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "description": "功能区显示名称"
           }
         },
         "required": [
@@ -55692,7 +56323,9 @@
           "floorCode",
           "floorName",
           "locationCode",
-          "locationName"
+          "locationName",
+          "storageCode",
+          "storageName"
         ]
       },
       "nariLogisticsOriginsAndDestinationsQuery_LogisticsOptionsResponseReturnLineSideEligibility": {
@@ -56111,12 +56744,10 @@
           },
           "status": {
             "type": "string",
-            "description": "空闲、占用、预占或未知，按占用、预占、空闲、未知的顺序判定",
+            "description": "仅明确为空且无绑定、传感器有物或预占时显示空闲，其余显示占用",
             "enum": [
               "FREE",
-              "OCCUPIED",
-              "RESERVED",
-              "UNKNOWN"
+              "OCCUPIED"
             ]
           },
           "free": {
@@ -56707,11 +57338,34 @@
           "runtimeUsage": {
             "type": "string",
             "pattern": "^(?:MATERIAL|FIXTURE)$"
+          },
+          "materialQuantity": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": 0,
+            "description": "有效板件绑定数量之和，空箱为 0。",
+            "example": 30
+          },
+          "orderNos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1
+            },
+            "description": "当前料箱的非空生产订单号，按首次出现顺序去重，保留前导零。",
+            "example": [
+              "00001234",
+              "00001235"
+            ]
           }
         },
         "required": [
           "containerCode",
           "containerType",
+          "materialQuantity",
+          "orderNos",
           "version"
         ]
       },
@@ -60270,175 +60924,6 @@
           "message"
         ]
       },
-      "UserUpdateRequest": {
-        "type": "object",
-        "description": "username 必传，服务端保留原用户名。省略 roleIds 保留角色，空数组清空。",
-        "properties": {
-          "username": {
-            "type": "string",
-            "minLength": 1
-          },
-          "password": {
-            "type": "string",
-            "description": "省略或空白时保留密码，修改时为 8～72 个字符",
-            "maxLength": 72,
-            "writeOnly": true
-          },
-          "realName": {
-            "type": "string",
-            "minLength": 1
-          },
-          "email": {
-            "type": "string"
-          },
-          "phone": {
-            "type": "string"
-          },
-          "status": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "remark": {
-            "type": "string"
-          },
-          "deptId": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "roleIds": {
-            "type": "array",
-            "items": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          "version": {
-            "type": "integer",
-            "format": "int32",
-            "description": "修改时必填，使用查询响应中的当前版本",
-            "example": 1
-          }
-        },
-        "required": [
-          "realName",
-          "username",
-          "version"
-        ]
-      },
-      "JobUpdateRequest": {
-        "type": "object",
-        "properties": {
-          "jobName": {
-            "type": "string",
-            "minLength": 1
-          },
-          "jobGroup": {
-            "type": "string"
-          },
-          "jobScope": {
-            "type": "string",
-            "description": "SYSTEM 或 BUSINESS，忽略大小写。创建时默认 BUSINESS，更新省略时保留原值。"
-          },
-          "cronExpression": {
-            "type": "string",
-            "description": "省略 scheduleType 或使用 CRON 时须传有效的 Quartz 表达式"
-          },
-          "jobType": {
-            "type": "string"
-          },
-          "jobData": {
-            "type": "string",
-            "maxLength": 4000,
-            "minLength": 0
-          },
-          "concurrencyPolicy": {
-            "type": "string",
-            "default": "FORBID",
-            "enum": [
-              "FORBID",
-              "ALLOW"
-            ]
-          },
-          "timeoutSeconds": {
-            "type": "integer",
-            "format": "int32",
-            "maximum": 86400,
-            "minimum": 1
-          },
-          "maxRetries": {
-            "type": "integer",
-            "format": "int32",
-            "description": "大于 0 时须使用 RETRY_THEN_FAIL",
-            "maximum": 10,
-            "minimum": 0
-          },
-          "retryIntervalSeconds": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "idempotencyKeyExpression": {
-            "type": "string"
-          },
-          "failureStrategy": {
-            "type": "string",
-            "default": "FAIL_AND_RECORD",
-            "enum": [
-              "FAIL_AND_RECORD",
-              "RETRY_THEN_FAIL"
-            ]
-          },
-          "paramsSchemaJson": {
-            "type": "string"
-          },
-          "status": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "remark": {
-            "type": "string"
-          },
-          "version": {
-            "type": "integer",
-            "format": "int32",
-            "description": "修改时必填，使用查询响应中的当前版本",
-            "example": 1
-          },
-          "scheduleType": {
-            "type": "string",
-            "default": "CRON",
-            "description": "CRON（省略时默认）或 INTERVAL",
-            "enum": [
-              "CRON",
-              "INTERVAL"
-            ]
-          },
-          "intervalMillis": {
-            "type": "integer",
-            "format": "int32",
-            "description": "INTERVAL 时必填，100～86400000 毫秒。小于 1000 时要求 SUMMARY、禁止并发、零重试。"
-          },
-          "logPolicy": {
-            "type": "string",
-            "default": "ALL",
-            "description": "ALL（省略时默认）或 SUMMARY；亚秒任务须 SUMMARY",
-            "enum": [
-              "ALL",
-              "SUMMARY"
-            ]
-          },
-          "logSummarySeconds": {
-            "type": "integer",
-            "format": "int32",
-            "description": "SUMMARY 汇总窗口，10～3600 秒，默认60",
-            "maximum": 3600,
-            "minimum": 10
-          }
-        },
-        "required": [
-          "jobName",
-          "version"
-        ]
-      },
       "ConfigUpdateRequest": {
         "type": "object",
         "properties": {
@@ -60812,6 +61297,175 @@
           "version"
         ]
       },
+      "UserUpdateRequest": {
+        "type": "object",
+        "description": "username 必传，服务端保留原用户名。省略 roleIds 保留角色，空数组清空。",
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 1
+          },
+          "password": {
+            "type": "string",
+            "description": "省略或空白时保留密码，修改时为 8～72 个字符",
+            "maxLength": 72,
+            "writeOnly": true
+          },
+          "realName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "email": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "remark": {
+            "type": "string"
+          },
+          "deptId": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "roleIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "修改时必填，使用查询响应中的当前版本",
+            "example": 1
+          }
+        },
+        "required": [
+          "realName",
+          "username",
+          "version"
+        ]
+      },
+      "JobUpdateRequest": {
+        "type": "object",
+        "properties": {
+          "jobName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "jobGroup": {
+            "type": "string"
+          },
+          "jobScope": {
+            "type": "string",
+            "description": "SYSTEM 或 BUSINESS，忽略大小写。创建时默认 BUSINESS，更新省略时保留原值。"
+          },
+          "cronExpression": {
+            "type": "string",
+            "description": "省略 scheduleType 或使用 CRON 时须传有效的 Quartz 表达式"
+          },
+          "jobType": {
+            "type": "string"
+          },
+          "jobData": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 0
+          },
+          "concurrencyPolicy": {
+            "type": "string",
+            "default": "FORBID",
+            "enum": [
+              "FORBID",
+              "ALLOW"
+            ]
+          },
+          "timeoutSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 86400,
+            "minimum": 1
+          },
+          "maxRetries": {
+            "type": "integer",
+            "format": "int32",
+            "description": "大于 0 时须使用 RETRY_THEN_FAIL",
+            "maximum": 10,
+            "minimum": 0
+          },
+          "retryIntervalSeconds": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "idempotencyKeyExpression": {
+            "type": "string"
+          },
+          "failureStrategy": {
+            "type": "string",
+            "default": "FAIL_AND_RECORD",
+            "enum": [
+              "FAIL_AND_RECORD",
+              "RETRY_THEN_FAIL"
+            ]
+          },
+          "paramsSchemaJson": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "remark": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "修改时必填，使用查询响应中的当前版本",
+            "example": 1
+          },
+          "scheduleType": {
+            "type": "string",
+            "default": "CRON",
+            "description": "CRON（省略时默认）或 INTERVAL",
+            "enum": [
+              "CRON",
+              "INTERVAL"
+            ]
+          },
+          "intervalMillis": {
+            "type": "integer",
+            "format": "int32",
+            "description": "INTERVAL 时必填，100～86400000 毫秒。小于 1000 时要求 SUMMARY、禁止并发、零重试。"
+          },
+          "logPolicy": {
+            "type": "string",
+            "default": "ALL",
+            "description": "ALL（省略时默认）或 SUMMARY；亚秒任务须 SUMMARY",
+            "enum": [
+              "ALL",
+              "SUMMARY"
+            ]
+          },
+          "logSummarySeconds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "SUMMARY 汇总窗口，10～3600 秒，默认60",
+            "maximum": 3600,
+            "minimum": 10
+          }
+        },
+        "required": [
+          "jobName",
+          "version"
+        ]
+      },
       "JdbcSourceUpdateRequest": {
         "type": "object",
         "description": "编码不可变，必须与路径 code 一致。version 使用读取时的版本。",
@@ -60991,80 +61645,6 @@
           "traceId"
         ]
       },
-      "AssLegacyHandoverAck": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "sourceSystem",
-          "handoverId",
-          "status",
-          "receiptId",
-          "boxCount",
-          "itemCount"
-        ],
-        "properties": {
-          "sourceSystem": {
-            "type": "string",
-            "description": ""
-          },
-          "handoverId": {
-            "type": "string",
-            "description": ""
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "ACCEPTED"
-            ],
-            "description": "完整接收回执"
-          },
-          "receiptId": {
-            "oneOf": [
-              {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 1
-              },
-              {
-                "type": "string",
-                "pattern": "^[1-9][0-9]*$"
-              }
-            ]
-          },
-          "boxCount": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 1,
-            "description": "ACCEPTED必填且等于1"
-          },
-          "itemCount": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 10000,
-            "description": "ACCEPTED必填且等于完整请求件数"
-          }
-        }
-      },
-      "AssLegacyErrorEnvelope": {
-        "type": "object",
-        "required": [
-          "success"
-        ],
-        "properties": {
-          "success": {
-            "type": "boolean",
-            "enum": [
-              false
-            ]
-          },
-          "errorCode": {
-            "type": "string"
-          },
-          "errorMessage": {
-            "type": "string"
-          }
-        }
-      },
       "NariAgvHikCreate": {
         "type": "object",
         "properties": {
@@ -61139,42 +61719,76 @@
           "clientCode"
         ]
       },
-      "NariAgvHikPosition": {
+      "AssLegacyHandoverAck": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sourceSystem",
+          "handoverId",
+          "status",
+          "receiptId",
+          "boxCount",
+          "itemCount"
+        ],
         "properties": {
-          "positionCode": {
+          "sourceSystem": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "description": "海康最终完整点位码；本现场确认使用物流库位编码追加一次字面量${05}，由海康维护映射。新系统不读ExternalCode、不拼装载位末段。直调厂商需自行填最终字符串；type固定00。"
+            "description": ""
           },
-          "type": {
+          "handoverId": {
+            "type": "string",
+            "description": ""
+          },
+          "status": {
             "type": "string",
             "enum": [
-              "00"
+              "ACCEPTED"
             ],
-            "description": "DFPServer创建路径项固定00；${05}属于positionCode字符串后缀，非此字段。"
+            "description": "完整接收回执"
+          },
+          "receiptId": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1
+              },
+              {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              }
+            ]
+          },
+          "boxCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1,
+            "description": "ACCEPTED必填且等于1"
+          },
+          "itemCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "description": "ACCEPTED必填且等于完整请求件数"
           }
-        },
-        "required": [
-          "positionCode",
-          "type"
-        ]
+        }
       },
-      "NariAgvHikReply": {
+      "AssLegacySuccessEnvelope": {
         "type": "object",
+        "required": [
+          "success",
+          "data"
+        ],
         "properties": {
-          "reqCode": {
-            "type": "string"
+          "success": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
           },
-          "code": {
-            "type": "string",
-            "description": "0受理；非0待核查，不推断未产生远端效果"
-          },
-          "message": {
-            "type": "string"
-          },
-          "data": {}
+          "data": {
+            "$ref": "#/components/schemas/AssLegacyHandoverAck"
+          }
         }
       },
       "AssLegacyHandoverRequest": {
@@ -61206,65 +61820,6 @@
           }
         }
       },
-      "AssLegacySuccessEnvelope": {
-        "type": "object",
-        "required": [
-          "success",
-          "data"
-        ],
-        "properties": {
-          "success": {
-            "type": "boolean",
-            "enum": [
-              true
-            ]
-          },
-          "data": {
-            "$ref": "#/components/schemas/AssLegacyHandoverAck"
-          }
-        }
-      },
-      "NariAgvHikCancel": {
-        "type": "object",
-        "properties": {
-          "taskCode": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "description": "DFPServer BillNumber；当前对应物流task_no。大小写为taskCode，不是taskcode；取消必须使用本次创建的同一任务号。"
-          },
-          "reqCode": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "description": "DFPServer Guid.NewGuid().ToString().Replace(\"-\",\"\")，32位无短横线UUID；每次独立请求唯一，生产未知结果不自动重发。"
-          },
-          "reqTime": {
-            "type": "string",
-            "description": "DFPServer当前时间yyyy-MM-dd HH:mm:ss；当前后端按Asia/Shanghai生成。"
-          },
-          "clientCode": {
-            "type": "string",
-            "enum": [
-              "SyncService"
-            ],
-            "description": "DFPServer DTO默认SyncService；当前后端相同。"
-          },
-          "forceCancel": {
-            "type": "string",
-            "enum": [
-              "0"
-            ]
-          }
-        },
-        "required": [
-          "taskCode",
-          "reqCode",
-          "reqTime",
-          "clientCode",
-          "forceCancel"
-        ]
-      },
       "NariAgvStandardFlow": {
         "type": "object",
         "properties": {
@@ -61284,6 +61839,76 @@
           "upperId",
           "priority"
         ]
+      },
+      "AssLegacyErrorEnvelope": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          },
+          "errorCode": {
+            "type": "string"
+          },
+          "errorMessage": {
+            "type": "string"
+          }
+        }
+      },
+      "NariAgvStandardCreate": {
+        "type": "object",
+        "properties": {
+          "orderCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "DFPServer BillNumber；本系统task_no。取消时把同一值放upperIdList，不使用响应tid。"
+          },
+          "startCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "DFPServer StartLocation.LocationCode；不使用ExternalCode，不追加海康${05}后缀。例中1F010102仅沿用用户位置码模拟，须确认斯坦德站点实际存在。"
+          },
+          "endCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "DFPServer EndLocation.LocationCode；不追加海康${05}后缀。例中1F020101仅作模拟站点。"
+          },
+          "priority": {
+            "type": "integer",
+            "example": 0,
+            "description": "整数。DFPServer int.Parse(PriorityLevel ?? \"0\")，不是固定枚举0；当前后端准备逻辑默认整数0。现场范围待厂商确认。"
+          }
+        },
+        "required": [
+          "orderCode",
+          "startCode",
+          "endCode",
+          "priority"
+        ]
+      },
+      "NariAgvHikReply": {
+        "type": "object",
+        "properties": {
+          "reqCode": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "description": "0受理；非0待核查，不推断未产生远端效果"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {}
+        }
       },
       "NariAgvStandardCancel": {
         "type": "object",
@@ -61337,58 +61962,6 @@
           "val"
         ]
       },
-      "NariAgvStandardCreate": {
-        "type": "object",
-        "properties": {
-          "orderCode": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "description": "DFPServer BillNumber；本系统task_no。取消时把同一值放upperIdList，不使用响应tid。"
-          },
-          "startCode": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "description": "DFPServer StartLocation.LocationCode；不使用ExternalCode，不追加海康${05}后缀。例中1F010102仅沿用用户位置码模拟，须确认斯坦德站点实际存在。"
-          },
-          "endCode": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "description": "DFPServer EndLocation.LocationCode；不追加海康${05}后缀。例中1F020101仅作模拟站点。"
-          },
-          "priority": {
-            "type": "integer",
-            "example": 0,
-            "description": "整数。DFPServer int.Parse(PriorityLevel ?? \"0\")，不是固定枚举0；当前后端准备逻辑默认整数0。现场范围待厂商确认。"
-          }
-        },
-        "required": [
-          "orderCode",
-          "startCode",
-          "endCode",
-          "priority"
-        ]
-      },
-      "NariAgvStandardReply": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "msgDetail": {
-            "type": "string"
-          },
-          "tid": {
-            "type": "string",
-            "description": "跟踪标识保存于业务回执，不推定等于调度订单号"
-          }
-        }
-      },
       "AssLegacyBox": {
         "type": "object",
         "additionalProperties": false,
@@ -61420,6 +61993,87 @@
           }
         }
       },
+      "NariAgvHikCancel": {
+        "type": "object",
+        "properties": {
+          "taskCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "DFPServer BillNumber；当前对应物流task_no。大小写为taskCode，不是taskcode；取消必须使用本次创建的同一任务号。"
+          },
+          "reqCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "DFPServer Guid.NewGuid().ToString().Replace(\"-\",\"\")，32位无短横线UUID；每次独立请求唯一，生产未知结果不自动重发。"
+          },
+          "reqTime": {
+            "type": "string",
+            "description": "DFPServer当前时间yyyy-MM-dd HH:mm:ss；当前后端按Asia/Shanghai生成。"
+          },
+          "clientCode": {
+            "type": "string",
+            "enum": [
+              "SyncService"
+            ],
+            "description": "DFPServer DTO默认SyncService；当前后端相同。"
+          },
+          "forceCancel": {
+            "type": "string",
+            "enum": [
+              "0"
+            ]
+          }
+        },
+        "required": [
+          "taskCode",
+          "reqCode",
+          "reqTime",
+          "clientCode",
+          "forceCancel"
+        ]
+      },
+      "NariAgvHikPosition": {
+        "type": "object",
+        "properties": {
+          "positionCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "海康最终完整点位码；本现场确认使用物流库位编码追加一次字面量${05}，由海康维护映射。新系统不读ExternalCode、不拼装载位末段。直调厂商需自行填最终字符串；type固定00。"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "00"
+            ],
+            "description": "DFPServer创建路径项固定00；${05}属于positionCode字符串后缀，非此字段。"
+          }
+        },
+        "required": [
+          "positionCode",
+          "type"
+        ]
+      },
+      "NariAgvStandardReply": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "msgDetail": {
+            "type": "string"
+          },
+          "tid": {
+            "type": "string",
+            "description": "跟踪标识保存于业务回执，不推定等于调度订单号"
+          }
+        }
+      },
       "AssLegacyItem": {
         "type": "object",
         "additionalProperties": false,
@@ -61446,6 +62100,397 @@
               "null"
             ],
             "maxLength": 255
+          }
+        }
+      },
+      "NariPanelTransferItem": {
+        "type": "object",
+        "properties": {
+          "panelCode": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "fromBoxCode": {
+            "type": "string",
+            "description": "扫描时的原箱号，未绑定板件省略",
+            "maxLength": 128,
+            "minLength": 1
+          }
+        },
+        "required": [
+          "panelCode"
+        ]
+      },
+      "NariPanelTransferRequest": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "boxCode": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NariPanelTransferItem"
+            },
+            "maxItems": 1000,
+            "minItems": 1
+          },
+          "confirmTransfer": {
+            "type": "boolean"
+          },
+          "confirmMixed": {
+            "type": "boolean"
+          },
+          "confirmationToken": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1
+          }
+        },
+        "required": [
+          "boxCode",
+          "items",
+          "requestId",
+          "version"
+        ]
+      },
+      "ApiResultNariPanelTransferReceipt": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/NariPanelTransferReceipt"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "data",
+          "message",
+          "timestamp",
+          "traceId"
+        ]
+      },
+      "NariPanelTransferReceipt": {
+        "type": "object",
+        "properties": {
+          "resultType": {
+            "type": "string",
+            "enum": [
+              "CONFIRMATION_REQUIRED",
+              "SUCCESS"
+            ]
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "boxCode": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NariPanelTransferItem"
+            }
+          },
+          "mixed": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "confirmationToken": {
+            "type": "string"
+          },
+          "affectedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "materialQuantity": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "NariReceivingApplicationConfirm": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "scanCode": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "applicationId": {
+            "type": "string",
+            "pattern": "^(?:[1-9][0-9]{0,18})$"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "pendingBoxDetailIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "[1-9][0-9]{0,18}"
+            },
+            "minItems": 1
+          },
+          "remark": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 0
+          }
+        },
+        "required": [
+          "applicationId",
+          "pendingBoxDetailIds",
+          "requestId",
+          "scanCode",
+          "version"
+        ]
+      },
+      "ApiResultNariReceivingApplicationReceipt": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/NariReceivingApplicationReceipt"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "data",
+          "message",
+          "timestamp",
+          "traceId"
+        ]
+      },
+      "NariReceivingApplicationReceipt": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string"
+          },
+          "applicationId": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "affectedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "processedTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "object": {
+            "$ref": "#/components/schemas/NariReceivingScannedBox"
+          }
+        }
+      },
+      "NariReceivingScannedBox": {
+        "type": "object",
+        "properties": {
+          "containerType": {
+            "type": "string"
+          },
+          "containerCode": {
+            "type": "string"
+          }
+        }
+      },
+      "ApiResultNariReceivingApplicationScan": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/NariReceivingApplicationScan"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "data",
+          "message",
+          "timestamp",
+          "traceId"
+        ]
+      },
+      "NariReceivingApplicationBox": {
+        "type": "object",
+        "properties": {
+          "warehouseRecordBoxId": {
+            "type": "string"
+          },
+          "boxCode": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "RECEIVED",
+              "NOT_SHELVED"
+            ]
+          },
+          "materialQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "materials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NariReceivingApplicationMaterial"
+            }
+          }
+        }
+      },
+      "NariReceivingApplicationMaterial": {
+        "type": "object",
+        "properties": {
+          "panelCode": {
+            "type": "string"
+          },
+          "orderNo": {
+            "type": "string"
+          },
+          "materialCode": {
+            "type": "string"
+          },
+          "materialBatch": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "lineType": {
+            "type": "string"
+          }
+        }
+      },
+      "NariReceivingApplicationScan": {
+        "type": "object",
+        "properties": {
+          "scanCode": {
+            "type": "string"
+          },
+          "applicationId": {
+            "type": "string"
+          },
+          "applicationNo": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "boxes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NariReceivingApplicationBox"
+            }
+          },
+          "totalBoxCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalMaterialQuantity": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pendingBoxDetailIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "pendingBoxCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pendingMaterialQuantity": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "allowed": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
           }
         }
       }

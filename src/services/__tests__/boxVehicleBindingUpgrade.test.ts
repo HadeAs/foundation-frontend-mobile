@@ -16,7 +16,7 @@ const vehicle = (bound = true): DirectVehicleBindings => ({
   bindings: bound ? [{ bindingId: 'direct-000001', bindingVersion: 2, box: { boxCode: 'BOX-OLD', displayName: '已绑定料箱', version: 4 } }] : []
 });
 const candidate = (code = 'BOX-NEW'): DirectBoxCandidate => ({
-  vehicle: vehicle().vehicle, box: { boxCode: code, displayName: '本次料箱', version: 5 },
+  vehicle: vehicle().vehicle, box: { boxCode: code, displayName: '本次料箱', version: 5, materialQuantity: 0, orderNos: [] },
   currentBinding: null, currentVehicle: null, requiresRebindConfirmation: false, eligibility: { allowed: true }
 });
 const receipt = (requestId: string, bound = true): DirectBindingReceipt => ({ requestId,

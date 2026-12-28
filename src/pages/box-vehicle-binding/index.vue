@@ -9,7 +9,7 @@ import { usePdaScanner } from '../../composables/usePdaScanner';
 import { useBoxVehicleBinding } from '../../composables/useBoxVehicleBinding';
 
 const flow = useBoxVehicleBinding();
-const { vehicle, review, rebind, pending, busy, disabled, notice, canSubmit, notify, clear,
+const { vehicle, review, rebind, pending, pendingSummary, busy, disabled, notice, canSubmit, notify, clear,
   scan, keepBindings, chooseRebind, remove, unbindAll, submit } = flow;
 const input = ref('');
 const isActive = useScanPageLifecycle(flow, input);
@@ -42,7 +42,12 @@ function goBack() { if (!busy.value) uni.navigateBack(); }
       </view>
       <view v-if="busy" class="processing" role="status">处理中…</view>
       <view v-if="vehicle" class="card-heading list-heading">
-        <text>已绑定 {{ vehicle.bindingCount }} 箱</text><text>本次待绑定 {{ pending.length }} 箱</text>
+        <text>已绑定 {{ vehicle.bindingCount }} 箱</text>
+        <view class="pending-summary">
+          <text>本次待绑 {{ pending.length }} 箱</text>
+          <text>板件 {{ pendingSummary.materialQuantity }}</text>
+          <text>订单 {{ pendingSummary.orderCount }}</text>
+        </view>
       </view>
     </view>
     <scroll-view class="box-list" :class="{ 'box-list--initial': !vehicle }" :scroll-y="!!vehicle && !!(vehicle.bindingCount + pending.length)" :show-scrollbar="true">
@@ -98,6 +103,8 @@ button:focus-visible { outline: 2px solid #0d9496; outline-offset: 2px; }
 .tag { font-size: 22rpx; padding: 4rpx 10rpx; border-radius: 6rpx; color: #087779; background: #e6f6f6; flex-shrink: 0; font-weight: normal; }
 .tag--bound { color: #52686d; background: #edf1f2; }
 .list-heading { margin-top: 14rpx; border: 1px solid #cee1e3; border-radius: 10rpx 10rpx 0 0; background: white; font-size: 26rpx; }
+.list-heading > text, .pending-summary > text { white-space: nowrap; }
+.pending-summary { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4rpx 16rpx; min-width: 0; }
 .box-list { flex: 1; height: 0; min-height: 0; padding: 0 20rpx; }
 .box-list--initial { padding-top: 14rpx; }
 .list-card { border-radius: 0 0 10rpx 10rpx; padding: 0 16rpx; }

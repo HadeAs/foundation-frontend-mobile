@@ -12,7 +12,7 @@ import LocationCascade from '../../components/LocationCascade.vue';
 import { locationPath } from '../../services/logistics';
 
 const flow = useWarehouseLogistics();
-const { options, scanCode, destination, candidates, choosing, detail, busy, disabled, canSubmit, notice, notify, clear, scan, openChoice, closeChoice, choose, openMaterials, closeMaterials, submit } = flow;
+const { origin, vehicle, loadDetails, pending, needsRefresh, refresh, hint, destination, candidates, choosing, detail, busy, disabled, canSubmit, notice, notify, clear, scan, openChoice, closeChoice, choose, openMaterials, closeMaterials, submit } = flow;
 const input = ref('');
 const isActive = useScanPageLifecycle(flow, input);
 onLoad(query => {
@@ -37,45 +37,51 @@ function goBack() { if (isActive() && !disabled.value) uni.navigateBack(); }
     </view>
     <OperationNotice :text="notice?.text" :error="notice?.error" />
     <view class="scan-top">
-      <ScanInput v-model="input" placeholder="扫描或输入载具/位置编码" :disabled="disabled" show-scan-button compact inline-errors
+      <ScanInput v-model="input" :placeholder="hint" :disabled="disabled" show-scan-button compact inline-errors
         @scan="handleScan" @error="notify($event, true)" />
-      <view v-if="options" class="card object-card">
-        <view class="card-heading"><text>对象信息</text><text class="tag">{{ options.object.containerType === 'VEHICLE' ? '载具' : '料箱' }}</text></view>
-        <view class="info"><text>扫描编码</text><text>{{ scanCode }}</text></view>
-        <view class="info"><text>容器编号</text><text>{{ options.object.containerCode }}</text></view>
-        <view class="info"><text>起始位置</text><text>{{ options.origin.locationCode }} · {{ options.origin.locationName }}</text></view>
-        <view class="info"><text>实际内容</text><text>{{ options.object.contentState === 'EMPTY' ? '已确认空载' : options.object.contentState === 'LOADED' ? '已确认非空' : '未确认' }}</text></view>
-        <view class="info"><text>关联物料</text><text>{{ options.totalMaterialQuantity }} 件</text></view>
+      <view v-if="origin" class="card object-card">
+        <view class="info"><text>起始库位</text><text>{{ origin.locationCode }} · {{ origin.locationName }}</text></view>
+        <view class="info vehicle-row">
+          <view>载具<text class="tag">{{ vehicle ? '可重扫' : '待补扫' }}</text></view>
+          <text v-if="vehicle">{{ vehicle.containerCode }}{{ vehicle.containerName ? ' · ' + vehicle.containerName : '' }}</text>
+          <text v-else>请补扫载具</text>
+        </view>
+        <view v-if="vehicle" class="info"><text>实际内容</text><text>{{ vehicle.contentState === 'EMPTY' ? '已确认空载' : vehicle.contentState === 'LOADED' ? '已确认非空' : '未确认' }}</text></view>
+        <view v-if="loadDetails" class="info"><text>关联物料</text><text>{{ loadDetails.totalMaterialQuantity }} 件</text></view>
       </view>
-      <view v-if="options" class="card destination-card">
+      <view v-if="candidates.length && !needsRefresh" class="card destination-card">
         <view class="card-heading"><text>目标地点</text><text>{{ candidates.length }} 个可选</text></view>
-        <button v-if="candidates.length > 1" class="choice" :disabled="disabled" @tap="openChoice">
-          <text>{{ destination ? locationPath(destination) : '请选择目标地点' }}</text><text>切换 ›</text>
+        <button v-if="candidates.length > 1 || !destination" class="choice" :disabled="disabled" @tap="openChoice">
+          <text>{{ destination ? locationPath(destination, true) : '请选择目标地点' }}</text><text>{{ destination ? '切换' : '选择' }} ›</text>
         </button>
-        <view v-else-if="destination" class="single-destination">{{ locationPath(destination) }}</view>
+        <view v-else class="single-destination">{{ locationPath(destination, true) }}</view>
       </view>
       <view v-if="busy" class="processing" role="status">处理中…</view>
+      <view v-else-if="pending" class="processing" role="status">任务创建结果待核实，请重试原请求</view>
+      <view v-else-if="needsRefresh" class="processing" role="status">请刷新目标后重新选择</view>
+      <view v-else-if="origin && !vehicle" class="processing">可预选目标地点，补扫载具后再确认发起</view>
     </view>
     <view class="content">
-      <view v-if="!options" class="card empty">请先扫描作业对象<view class="empty-hint">识别后查看关联信息，再确认提交</view></view>
-      <view v-else class="card list-card">
-        <view class="card-heading"><text>关联料箱</text><text>{{ options.boxes.length }} 箱</text></view>
-        <scroll-view class="list-scroll" scroll-y :show-scrollbar="true">
+      <view v-if="!origin" class="card empty">请先扫描起始库位<view class="empty-hint">识别库位后可补扫或重扫载具</view></view>
+      <view v-else-if="loadDetails" class="card list-card">
+        <view class="card-heading"><text>关联料箱</text><text>{{ loadDetails.boxes.length }} 箱</text></view>
+        <scroll-view :key="loadDetails.object.containerCode + ':' + loadDetails.object.version" class="list-scroll" scroll-y :show-scrollbar="true">
           <view class="box-rows">
-            <button v-for="box in options.boxes" :key="box.boxCode" class="box-row" :disabled="disabled" @tap="openMaterials(box.boxCode)">
+            <button v-for="box in loadDetails.boxes" :key="box.boxCode" class="box-row" :disabled="disabled" @tap="openMaterials(box.boxCode)">
               <view class="box-body"><view>{{ box.boxCode }}</view><view class="secondary">{{ box.materialQuantity }} 件物料</view></view>
               <text class="box-action">查看物料 ›</text>
             </button>
-            <view v-if="!options.boxes.length" class="empty">当前对象暂无关联料箱</view>
+            <view v-if="!loadDetails.boxes.length" class="empty">当前对象暂无关联料箱</view>
           </view>
         </scroll-view>
       </view>
     </view>
     <view class="footer">
       <button :disabled="disabled" @tap="clearPage">清空页面</button>
-      <button class="primary" :disabled="!canSubmit" @tap="submit">确认发起</button>
+      <button v-if="needsRefresh" class="primary" :disabled="disabled" @tap="refresh">刷新目标</button>
+      <button v-else class="primary" :disabled="pending ? busy : !canSubmit" @tap="submit">{{ pending && !busy ? '重试原请求' : '确认发起' }}</button>
     </view>
-    <LocationCascade v-if="choosing" title="选择目标地点" :locations="candidates" :selected="destination" @confirm="choose" @cancel="closeChoice" />
+    <LocationCascade v-if="choosing" by-storage title="选择目标地点" :locations="candidates" :selected="destination" @confirm="choose" @cancel="closeChoice" />
     <view v-if="detail" class="modal-mask">
       <view class="modal detail-modal" role="dialog" aria-modal="true" aria-label="箱内物料">
         <view class="detail-heading"><text class="modal-title">箱内物料</text><text class="detail-summary">{{ detail.box.containerCode }} · {{ detail.totalQuantity }} 件</text></view>
@@ -105,8 +111,9 @@ button:focus-visible { outline: 2px solid #0d9496; outline-offset: 2px; }
 .card + .card { margin-top: 14rpx; }
 .card-heading { display: flex; justify-content: space-between; align-items: center; padding: 12rpx 16rpx; border-bottom: 1px solid #dfebed; font-size: 28rpx; font-weight: 600; }
 .info { display: flex; justify-content: space-between; gap: 16rpx; padding: 12rpx 16rpx; font-size: 26rpx; }
-.info text:first-child { color: #748d93; flex-shrink: 0; }
-.info text:last-child { min-width: 0; word-break: break-all; text-align: right; }
+.info > text:first-child, .vehicle-row > view { color: #748d93; flex-shrink: 0; }
+.info > text:last-child { min-width: 0; word-break: break-all; text-align: right; }
+.vehicle-row .tag { margin-left: 12rpx; }
 .tag { font-size: 22rpx; padding: 4rpx 10rpx; border-radius: 6rpx; color: #087779; background: #e6f6f6; flex-shrink: 0; font-weight: normal; }
 .empty { padding: 52rpx 20rpx; text-align: center; color: #748d93; font-size: 28rpx; }
 .empty-hint { margin-top: 16rpx; font-size: 24rpx; }

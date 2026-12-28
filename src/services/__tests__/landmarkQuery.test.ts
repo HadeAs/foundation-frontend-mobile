@@ -9,9 +9,8 @@ const hooks = vi.hoisted(() => ({ show: [] as (() => void)[], hide: [] as (() =>
 vi.mock('@dcloudio/uni-app', () => ({
   onBackPress: vi.fn(), onShow: (fn: () => void) => hooks.show.push(fn), onHide: (fn: () => void) => hooks.hide.push(fn)
 }));
-const statuses = ['FREE', 'OCCUPIED', 'RESERVED', 'UNKNOWN'] as const;
 const row = (n: number, floor = 1): Landmark => ({
-  locationId: String(n), locationCode: 'LM-' + floor + '-' + n, locationName: '接驳位', floorNumber: floor, free: n % 4 === 1, status: statuses[(n - 1) % 4]
+  locationId: String(n), locationCode: 'LM-' + floor + '-' + n, locationName: '接驳位', floorNumber: floor, free: n % 4 === 1, status: n % 4 === 1 ? 'FREE' : 'OCCUPIED'
 });
 const records = (n: number, floor = 1) => Array.from({ length: n }, (_, i) => row(i + 1, floor));
 const page = <T>(rows: T[], current = 1) => ({
@@ -38,7 +37,7 @@ it('loads every page of the selected floor and area, groups by ID, and keeps unm
   const list = vi.spyOn(api, 'list').mockImplementation(async (_scope, _floor, n, area) => {
     const members = area === 'A' ? rows.slice(0, 103) : area === 'B' ? [rows[0], rows[103], row(999)] : rows;
     // Per-area responses identify membership; the status shown comes from the full-floor query.
-    return page(area ? members.map(r => ({ ...r, status: 'UNKNOWN' as const })) : members, n);
+    return page(area ? members.map(r => ({ ...r, status: 'OCCUPIED' as const })) : members, n);
   });
   const view = open();
   try {
@@ -47,7 +46,7 @@ it('loads every page of the selected floor and area, groups by ID, and keeps unm
     expect(view.get('.floors .selected').text()).toBe('一楼');
     expect(view.get('.total').text()).toBe('共 205 个');
     expect(view.findAll('.tile')).toHaveLength(205); expect(view.text()).not.toContain('加载更多');
-    expect(view.get('.legend').text()).toContain('空闲占用预占未知');
+    expect(view.get('.legend').text()).toBe('空闲占用');
     const groups = view.findAll('.area');
     expect(groups.map(g => g.get('.heading').text())).toEqual(['一楼', '一楼 / 装配区', '一楼 / 库房区']);
     expect(groups[0].text()).toContain('LM-1-205'); expect(groups[0].get('.tile-status').text()).toBe('空闲');
@@ -112,13 +111,13 @@ it('rejects incomplete floor pages, retains the last successful refresh and neve
   } finally { view.unmount(); }
 });
 
-it('仅显示有效地标，状态空闲但 free 未确认时显示未知', async () => {
+it('仅显示有效地标，状态空闲但 free 未确认时保守显示占用', async () => {
   vi.spyOn(api, 'list').mockResolvedValue(page([{ ...row(1), free: false }, { ...row(2), enabled: false }]));
   const view = open();
   try {
     await flushPromises();
     expect(view.findAll('.tile')).toHaveLength(1);
-    expect(view.get('.tile-status').text()).toBe('未知');
+    expect(view.get('.tile-status').text()).toBe('占用');
   } finally { view.unmount(); }
 });
 
@@ -128,8 +127,9 @@ const receipt = (requestId: string) => ({ requestId, affectedCount: 1, processed
 
 it('占用且有直接绑定才可释放，预占、传感器有物、版本缺失或异常均只展示', async () => {
   const rows = [
-    { ...occupied(), status: 'FREE' as const, free: true }, { ...occupied(), status: 'RESERVED' as const },
-    { ...occupied(), status: 'UNKNOWN' as const }, row(2), { ...occupied(), containerCode: null, bindingVersion: null },
+    { ...occupied(), status: 'FREE' as const, free: true, containerCode: null },
+    { ...occupied(), status: 'FREE' as const, free: true, bindingVersion: null }, { ...occupied(), status: 'RESERVED' as Landmark['status'] },
+    { ...occupied(), status: 'UNKNOWN' as Landmark['status'] }, { ...occupied(), free: true }, row(2), { ...occupied(), containerCode: null, bindingVersion: null },
     { ...occupied(), containerCode: ' ' }, { ...occupied(), bindingVersion: null }, { ...occupied(), bindingVersion: 'a'.repeat(63) },
     { ...occupied(), bindingVersion: 'G'.repeat(64) }
   ].map((item, index) => ({ ...item, locationId: String(index + 1), locationCode: 'LM-' + index }));
@@ -141,6 +141,7 @@ it('占用且有直接绑定才可释放，预占、传感器有物、版本缺�
     await flushPromises();
     expect(view.findAll('.tile')).toHaveLength(rows.length);
     for (const tile of view.findAll('.tile')) {
+      expect(tile.get('.tile-status').text()).toBe('占用');
       expect(tile.attributes('role')).toBeUndefined();
       await tile.trigger('tap');
       expect(view.find('.modal').exists()).toBe(false);
@@ -181,12 +182,12 @@ it('弹窗直接展示整层列表中的容器，选择否不请求，确认只�
     expect(unbind).toHaveBeenCalledOnce();
     const [input] = unbind.mock.calls[0];
     expect(input).toEqual({ requestId: expect.stringMatching(/^[a-f0-9-]{36}$/i), locationCode: 'LM-3-2', bindingVersion: version });
-    list.mockResolvedValue(page([{ ...row(2, 3), status: 'UNKNOWN' }]));
+    list.mockResolvedValue(page([{ ...row(2, 3), status: 'OCCUPIED' }]));
     write.resolve(receipt(input.requestId)); await flushPromises();
     expect(view.find('.modal').exists()).toBe(false);
     expect(view.text()).toContain('库位释放成功');
     expect(list).toHaveBeenCalledWith('STANDARD', 3, 1, undefined);
-    expect(view.get('.tile-status').text()).toBe('未知');
+    expect(view.get('.tile-status').text()).toBe('占用');
     expect(lookup).not.toHaveBeenCalled();
     expect(oldUnbind).not.toHaveBeenCalled();
   } finally { view.unmount(); }

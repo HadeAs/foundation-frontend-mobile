@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { receivingApi as api, type ReceivingResult, type ReceivingOperationReceipt, type ReceivingRequest } from '../receiving';
+import { receivingApi as api, type ReceivingApplicationScan, type ReceivingApplicationConfirm, type ReceivingResult, type ReceivingOperationReceipt, type ReceivingRequest } from '../receiving';
 import { ApiRequestError } from '../nariRequest';
 import { useReceiving } from '../../composables/useReceiving';
 import { usePendingReceiving } from '../../composables/usePendingReceiving';
 import { pendingReceivingApi } from '../pendingReceiving';
+import { DEFAULT_API_BASE_URL } from '../environment';
 import { seedTestSession } from './helpers/authSession';
 
 const snapshot = (type: 'BOX' | 'VEHICLE' = 'BOX'): ReceivingResult => {
@@ -32,20 +33,195 @@ beforeEach(() => {
   seedTestSession();
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-describe('receiving 2026-10-12.1', () => {
-  it('无车多箱可扫描申请代表箱之外的另一待收箱，提交该箱和最新申请版本', async () => {
-    const data = application();
-    data.task = { ...data.task!, totalBoxCount: 3, receivedBoxCount: 1, status: 'PARTIAL', version: 12 };
-    data.object = { ...data.object, containerCode: 'BOX-2' };
-    data.boxes[0].boxCode = 'BOX-2';
-    vi.spyOn(api, 'query').mockResolvedValue(data);
-    const confirm = vi.spyOn(api, 'confirm').mockImplementation(async input => receipt(input));
+function wholeApplication(): ReceivingApplicationScan {
+  const statuses = ['RECEIVED', 'PENDING', 'PENDING', 'NOT_SHELVED'] as const;
+  const boxes = statuses.map((status, index) => ({
+    boxCode: 'BOX-' + (index + 1), warehouseRecordBoxId: '922337203685477570' + index, status, materialQuantity: 1,
+    materials: [{ lineType: 'PANEL' as const, panelCode: 'PANEL-' + index, orderNo: 'SO-1', materialCode: 'MAT-1', quantity: 1 }]
+  }));
+  return { scanCode: 'BOX-2', applicationId: '9007199254741002', version: 7, applicationNo: 'JK-1', boxes,
+    pendingBoxDetailIds: [boxes[2].warehouseRecordBoxId, boxes[1].warehouseRecordBoxId], pendingBoxCount: 2,
+    pendingMaterialQuantity: 2, totalBoxCount: 4, totalMaterialQuantity: 4, allowed: true };
+}
+function wholeReceipt(input: ReceivingApplicationConfirm): ReceivingOperationReceipt {
+  return receipt({ ...input, object: { containerType: 'BOX', containerCode: input.scanCode } }, input.pendingBoxDetailIds.length);
+}
+describe('缴库接收按申请扫码', () => {
+  it('展示全部固定明细，只提交一次原序待收 ID，接收后用本次请求询问解绑', async () => {
+    const data = wholeApplication();
+    const scan = vi.spyOn(api, 'scanApplication').mockResolvedValue(data);
+    const tasks = vi.spyOn(api, 'query');
+    const single = vi.spyOn(api, 'confirm');
+    const options = vi.spyOn(pendingReceivingApi, 'options');
+    const live = vi.spyOn(api, 'getMaterials');
+    const confirm = vi.spyOn(api, 'confirmApplication').mockImplementation(async input => wholeReceipt(input));
+    const release = vi.spyOn(api, 'releaseVehicles').mockImplementation(async input => ({ ...input, vehicles: [] }));
     const flow = useReceiving();
-    await flow.scan('BOX-2');
-    await flow.submit();
-    expect(confirm).toHaveBeenCalledWith({ requestId: expect.any(String), applicationId: data.task.applicationId,
-      version: 12, object: { containerType: 'BOX', containerCode: 'BOX-2' } });
+    await flow.scan(' BOX-2 ', data.applicationId);
+    expect(scan).toHaveBeenCalledWith('BOX-2', data.applicationId);
+    expect(flow.application.value).toEqual(data);
+    expect(flow.canClearWms.value).toBe(false);
+    await flow.openMaterials('BOX-4'); await flow.submit();
+    expect(flow.detail.value?.materials).toEqual(data.boxes[3].materials);
+    expect(confirm).not.toHaveBeenCalled();
+    flow.closeMaterials(); flow.remark.value = '  整单验收  ';
+    flow.pause(); flow.resume();
+    await Promise.all([flow.submit(), flow.submit()]);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(confirm).toHaveBeenCalledWith({ applicationId: data.applicationId, version: 7, requestId: expect.any(String),
+      scanCode: 'BOX-2', pendingBoxDetailIds: data.pendingBoxDetailIds, remark: '整单验收' });
+    for (const spy of [tasks, options, live, single, release]) expect(spy).not.toHaveBeenCalled();
+    expect(flow.application.value).toBeNull(); expect(flow.remark.value).toBe('');
+    expect(flow.release.asking.value).toBe(true);
+    await flow.release.confirm();
+    expect(release).toHaveBeenCalledWith(expect.objectContaining({ receivingRequestId: confirm.mock.calls[0][0].requestId }));
   });
+
+  it('单箱也按申请接收，省略空备注，不要求有料车和申请单号', async () => {
+    const data = wholeApplication();
+    delete data.applicationNo;
+    data.boxes = [data.boxes[1]];
+    data.pendingBoxDetailIds = [data.boxes[0].warehouseRecordBoxId];
+    data.pendingBoxCount = data.totalBoxCount = data.totalMaterialQuantity = data.pendingMaterialQuantity = 1;
+    vi.spyOn(api, 'scanApplication').mockResolvedValue(data);
+    const confirm = vi.spyOn(api, 'confirmApplication').mockImplementation(async input => wholeReceipt(input));
+    const flow = useReceiving(); await flow.scan('BOX-2'); await flow.submit();
+    expect(confirm.mock.calls[0][0]).not.toHaveProperty('remark');
+    expect(flow.notice.value?.text).toContain('共 1 箱');
+  });
+
+  it.each(['错单', '实扫箱不符', '已处理箱', '缺箱', '箱码重复', '明细重复', '范围缺失', '重复ID', '错误ID', '跨箱重复板件',
+    '总量错', '待收数量错', '待收箱数错', '缺少明细', '状态错误'])('拒绝不完整的申请范围（%s），不降级逐箱提交', async fault => {
+    const data = wholeApplication();
+    const [first, second] = data.boxes;
+    if (fault === '错单') data.applicationId = '9';
+    if (fault === '实扫箱不符') data.scanCode = 'BOX-3';
+    if (fault === '已处理箱') [first.boxCode, second.boxCode] = [second.boxCode, first.boxCode];
+    if (fault === '缺箱') data.boxes.pop();
+    if (fault === '箱码重复') first.boxCode = second.boxCode;
+    if (fault === '明细重复') first.warehouseRecordBoxId = data.boxes[3].warehouseRecordBoxId;
+    if (fault === '范围缺失') data.pendingBoxDetailIds.pop();
+    if (fault === '重复ID') data.pendingBoxDetailIds[0] = data.pendingBoxDetailIds[1];
+    if (fault === '错误ID') data.pendingBoxDetailIds[0] = first.warehouseRecordBoxId;
+    if (fault === '跨箱重复板件') first.materials = second.materials;
+    if (fault === '总量错') data.totalMaterialQuantity++;
+    if (fault === '待收数量错') data.pendingMaterialQuantity++;
+    if (fault === '待收箱数错') data.pendingBoxCount++;
+    if (fault === '缺少明细') second.materials = [];
+    if (fault === '状态错误') Object.assign(first, { status: 'OTHER' });
+    vi.spyOn(api, 'scanApplication').mockResolvedValue(data);
+    const legacy = vi.spyOn(api, 'query'); const confirm = vi.spyOn(api, 'confirmApplication');
+    const flow = useReceiving(); await flow.scan('BOX-2', '9007199254741002'); await flow.submit();
+    expect(flow.canReceive.value).toBe(false); expect(flow.application.value).toBeNull();
+    expect(flow.notice.value?.error).toBe(true);
+    expect(legacy).not.toHaveBeenCalled(); expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('后端拒绝时允许查看全单，禁止提交', async () => {
+    vi.spyOn(api, 'scanApplication').mockResolvedValue({ ...wholeApplication(), allowed: false, reason: '正在核对' });
+    const flow = useReceiving(); await flow.scan('BOX-2');
+    expect(flow.notice.value?.text).toBe('正在核对'); expect(flow.canReceive.value).toBe(false);
+    await flow.openMaterials('BOX-1'); expect(flow.detail.value?.totalQuantity).toBe(1);
+  });
+
+  it.each([400, 409, 500, 503])('查询失败 %s 不走旧接口，冲突时提示选单', async status => {
+    vi.spyOn(api, 'scanApplication').mockRejectedValue(new ApiRequestError('请核对', status));
+    const legacy = vi.spyOn(api, 'query'); const flow = useReceiving();
+    await flow.scan('BOX-2');
+    expect(legacy).not.toHaveBeenCalled();
+    expect(flow.unresolvedCode.value).toBe(status < 500 ? 'BOX-2' : '');
+  });
+
+  it('结果未明的整单重试明确冲突后不再重发，改为按原单查询', async () => {
+    const data = wholeApplication();
+    const scan = vi.spyOn(api, 'scanApplication').mockResolvedValue(data);
+    const confirm = vi.spyOn(api, 'confirmApplication').mockRejectedValueOnce(new ApiRequestError('请保留请求', 503))
+      .mockRejectedValueOnce(new ApiRequestError('版本变化', 409));
+    const flow = useReceiving();
+    await flow.scan('BOX-2'); await flow.submit(); flow.dispose();
+    const reopened = useReceiving();
+    await reopened.submit(); await reopened.submit();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm.mock.calls[1]).toEqual(confirm.mock.calls[0]);
+    expect(reopened.pendingConfirmation.value).toBeNull();
+    expect(reopened.recheck.value).toEqual({ scanCode: 'BOX-2', applicationId: data.applicationId });
+    expect(scan).toHaveBeenCalledOnce();
+    expect(useReceiving().pendingConfirmation.value).toBeNull();
+  });
+
+  it('404 后不使用旧接口确认仍可接收的申请箱', async () => {
+    vi.spyOn(api, 'scanApplication').mockRejectedValue(new ApiRequestError('未找到申请', 404));
+    vi.spyOn(api, 'query').mockResolvedValue(application());
+    const old = vi.spyOn(api, 'confirm'); const flow = useReceiving();
+    await flow.scan('BOX-1'); await flow.submit();
+    expect(old).not.toHaveBeenCalled(); expect(flow.canReceive.value).toBe(false);
+  });
+
+  it.each([404, 409])('冲突或申请消失 %s 后清除旧请求，手动查询后再次确认才提交', async status => {
+    const next = wholeApplication();
+    next.version++; next.boxes[2].status = 'RECEIVED'; next.pendingBoxDetailIds.shift();
+    next.pendingBoxCount = next.pendingMaterialQuantity = 1;
+    const scan = vi.spyOn(api, 'scanApplication').mockResolvedValueOnce(wholeApplication()).mockResolvedValueOnce(next);
+    const confirm = vi.spyOn(api, 'confirmApplication').mockRejectedValueOnce(new ApiRequestError('清单已变化', status))
+      .mockImplementation(async input => wholeReceipt(input));
+    const flow = useReceiving(); await flow.scan('BOX-2'); await flow.submit(); await flow.submit();
+    expect(flow.pendingConfirmation.value).toBeNull(); expect(flow.canReceive.value).toBe(false);
+    expect(flow.recheck.value).toEqual({ scanCode: 'BOX-2', applicationId: next.applicationId });
+    expect(scan).toHaveBeenCalledOnce();
+    await flow.scan('BOX-2', next.applicationId);
+    expect(confirm).toHaveBeenCalledOnce(); await flow.submit();
+    expect(confirm.mock.calls[1][0]).toMatchObject({ version: 8, pendingBoxDetailIds: next.pendingBoxDetailIds });
+    expect(confirm.mock.calls[1][0].requestId).not.toBe(confirm.mock.calls[0][0].requestId);
+  });
+
+  it.each(['503', '断网', '少收', '错单', '错箱', '旧版本', '错误来源'])('结果待核实（%s）重进后保留整单原请求', async fault => {
+    vi.spyOn(api, 'scanApplication').mockResolvedValue(wholeApplication());
+    const confirm = vi.spyOn(api, 'confirmApplication').mockImplementationOnce(async input => {
+      if (fault === '503') throw new ApiRequestError('待核实', 503);
+      if (fault === '断网') throw new Error('网络异常');
+      const response = wholeReceipt(input);
+      if (fault === '少收') response.affectedCount--;
+      if (fault === '错单') response.applicationId = '2';
+      if (fault === '错箱') response.object.containerCode = 'BOX-9';
+      if (fault === '旧版本') response.version--;
+      if (fault === '错误来源') return { ...response, taskId: input.applicationId, applicationId: undefined };
+      return response;
+    }).mockImplementation(async input => wholeReceipt(input));
+    const flow = useReceiving(); await flow.scan('BOX-2'); flow.remark.value = '备注'; await flow.submit();
+    expect(flow.pendingConfirmation.value).not.toBeNull(); expect(flow.release.visible.value).toBe(false);
+    flow.dispose();
+    const reopened = useReceiving(); reopened.resume(); await reopened.scan('BOX-3');
+    expect(confirm).toHaveBeenCalledOnce(); expect(reopened.disabled.value).toBe(true);
+    await reopened.submit(); expect(confirm.mock.calls[1]).toEqual(confirm.mock.calls[0]);
+    expect(reopened.pendingConfirmation.value).toBeNull(); expect(reopened.release.asking.value).toBe(true);
+  });
+
+  it('旧版逐箱待核实只重试已发请求，不补发其他箱', async () => {
+    const input: ReceivingRequest = { requestId: '8ee95238-fba5-4a8b-8387-303162accef4', applicationId: '19', version: 2,
+      object: { containerType: 'BOX', containerCode: 'BOX-2' } };
+    uni.setStorageSync('foundation.receiving-confirm.real.' + DEFAULT_API_BASE_URL + '.admin',
+      { input: { ...input, expectedCount: 1, batch: { position: 2, total: 3 } }, reason: '结果未知' });
+    const old = vi.spyOn(api, 'confirm').mockImplementation(async body => receipt(body));
+    const current = vi.spyOn(api, 'confirmApplication');
+    const flow = useReceiving(); await flow.submit();
+    expect(old.mock.calls).toEqual([[input]]); expect(current).not.toHaveBeenCalled();
+    expect(flow.release.visible.value).toBe(false); expect(flow.notice.value?.text).toContain('请扫描剩余待收箱');
+  });
+
+  it('重扫用新范围替换，拒绝版本回退并丢弃清空后的迟到响应', async () => {
+    const data = wholeApplication();
+    vi.spyOn(api, 'scanApplication').mockResolvedValueOnce(data).mockResolvedValueOnce({ ...data, scanCode: 'BOX-3', version: 8 })
+      .mockResolvedValue(data);
+    const flow = useReceiving(); await flow.scan('BOX-2'); await flow.scan('BOX-3');
+    expect(flow.application.value?.scanCode).toBe('BOX-3');
+    await flow.scan('BOX-2'); expect(flow.application.value).toBeNull();
+    const late = flow.scan('BOX-2'); flow.clear(); await late;
+    expect(flow.notice.value).toBeNull(); expect(flow.application.value).toBeNull();
+  });
+});
+
+describe('receiving 2026-10-12.1', () => {
+  beforeEach(() => { vi.spyOn(api, 'scanApplication').mockRejectedValue(new ApiRequestError('未找到申请', 404)); });
   it.each([
     ['applicationId', 'NOT_SHELVED', 0], ['taskId', 'NOT_SHELVED', 0],
     ['applicationId', 'PROCESSED', 1], ['taskId', 'PROCESSED', 1]
@@ -86,7 +262,8 @@ describe('receiving 2026-10-12.1', () => {
     expect(flow.result.value).toBeNull();
     expect(flow.canReceive.value).toBe(false);
   });
-  it.each(['BOX', 'VEHICLE'] as const)('shows a backend-provided %s application in the list and receives the scanned scope directly', async type => {
+  it('shows the vehicle application in the list and receives the scanned vehicle directly', async () => {
+    const type = 'VEHICLE';
     const data = snapshot(type);
     const { taskId, taskNo, eligibility, ...progress } = data.task!;
     const summary = { ...progress, applicationId: '9100000000000001', applicationNo: 'JK-0001' };
@@ -114,60 +291,41 @@ describe('receiving 2026-10-12.1', () => {
     expect(flow.canReceive.value).toBe(true);
   });
   it('uses the application version even when the optional detail number is absent and container snapshots have different versions', async () => {
-    const data = application();
+    const data = application('VEHICLE');
     delete data.task!.applicationNo;
     data.task!.object = { ...data.object, version: 2 };
     vi.spyOn(api, 'query').mockResolvedValue(data);
-    const confirm = vi.spyOn(api, 'confirm').mockImplementation(async input => receipt(input));
+    const confirm = vi.spyOn(api, 'confirm').mockImplementation(async input => receipt(input, 3));
     const flow = useReceiving();
-    await flow.scan('BOX-1'); await flow.submit();
+    await flow.scan('CAR-1'); await flow.submit();
     expect(confirm.mock.lastCall?.[0].version).toBe(7);
     expect(flow.pendingConfirmation.value).toBeNull();
   });
   it('requires explicit source selection after ambiguity and rejects a different source from the scoped lookup', async () => {
     const query = vi.spyOn(api, 'query').mockRejectedValueOnce(new ApiRequestError('请从清单选择原申请', 409))
-      .mockResolvedValueOnce(application('BOX', '2')).mockResolvedValueOnce(application('BOX', '1'));
-    const confirm = vi.spyOn(api, 'confirm').mockImplementation(async input => receipt(input));
+      .mockResolvedValueOnce(application('VEHICLE', '2')).mockResolvedValueOnce(application('VEHICLE', '1'));
+    const confirm = vi.spyOn(api, 'confirm').mockImplementation(async input => receipt(input, 3));
     const flow = useReceiving();
-    await flow.scan('BOX-1');
-    expect(flow.unresolvedCode.value).toBe('BOX-1');
+    await flow.scan('CAR-1');
+    expect(flow.unresolvedCode.value).toBe('CAR-1');
     await flow.submit();
-    await flow.scan('BOX-1', '1');
+    await flow.scan('CAR-1', '1');
     expect(flow.canReceive.value).toBe(false);
     expect(flow.result.value).toBeNull();
     expect(confirm).not.toHaveBeenCalled();
-    await flow.scan('BOX-1', '1');
-    expect(query.mock.calls).toEqual([['BOX-1'], ['BOX-1', { applicationId: '1' }], ['BOX-1', { applicationId: '1' }]]);
+    await flow.scan('CAR-1', '1');
+    expect(query.mock.calls).toEqual([['CAR-1'], ['CAR-1', { applicationId: '1' }], ['CAR-1', { applicationId: '1' }]]);
     await flow.submit();
     expect(confirm.mock.calls[0][0]).not.toHaveProperty('taskId');
   });
-  it('receives one scanned box of a vehicle application and only the remaining boxes on the next car scan', async () => {
-    const box = application();
-    const car = application('VEHICLE');
-    Object.assign(box.task!, { object: car.object, totalBoxCount: 3 });
-    Object.assign(car.task!, { version: 8, receivedBoxCount: 1, status: 'PARTIAL', statusName: '部分接收' });
-    const query = vi.spyOn(api, 'query').mockResolvedValueOnce(box).mockResolvedValueOnce(car).mockResolvedValueOnce(car);
-    const confirm = vi.spyOn(api, 'confirm').mockImplementation(async input => receipt(input, input.object.containerType === 'BOX' ? 1 : 2));
-    const flow = useReceiving();
-    await flow.scan('BOX-1'); await flow.submit(); flow.release.close();
-    await flow.scan('CAR-1'); await flow.submit(); flow.release.close();
-    expect(query.mock.calls).toEqual([['BOX-1'], ['CAR-1']]);
-    expect(confirm.mock.calls.map(([input]) => [input.applicationId, input.version, input.object.containerCode])).toEqual([
-      [box.task!.applicationId, 7, 'BOX-1'], [car.task!.applicationId, 8, 'CAR-1']
-    ]);
-    expect(flow.pendingConfirmation.value).toBeNull();
-    await flow.scan('CAR-1');
-    expect(flow.canReceive.value).toBe(false);
-    expect(flow.notice.value?.text).toContain('版本已过期');
-  });
   it('does not reopen a declined release when the original receiving reply arrives after a successful replay', async () => {
-    const box = application();
+    const box = application('VEHICLE');
     vi.spyOn(api, 'query').mockResolvedValue(box);
     let complete!: () => void;
     const firstResponse = new Promise<void>(resolve => { complete = resolve; });
-    vi.spyOn(api, 'confirm').mockImplementationOnce(async input => { await firstResponse; return receipt(input); })
-      .mockImplementationOnce(async input => receipt(input));
-    const first = useReceiving(); await first.scan('BOX-1');
+    vi.spyOn(api, 'confirm').mockImplementationOnce(async input => { await firstResponse; return receipt(input, 3); })
+      .mockImplementationOnce(async input => receipt(input, 3));
+    const first = useReceiving(); await first.scan('CAR-1');
     const inFlight = first.submit(); first.pause();
     const reopened = useReceiving(); await reopened.submit();
     expect(reopened.release.asking.value).toBe(true); reopened.release.close();
@@ -191,13 +349,13 @@ describe('receiving 2026-10-12.1', () => {
     expect(confirm).not.toHaveBeenCalled(); expect(clear).not.toHaveBeenCalled();
   });
   it('keeps the direct request through a transport receipt with the same numeric ID and manually replays after reopening', async () => {
-    vi.spyOn(api, 'query').mockResolvedValue(application());
+    vi.spyOn(api, 'query').mockResolvedValue(application('VEHICLE'));
     const confirm = vi.spyOn(api, 'confirm')
       .mockImplementationOnce(async input => ({ requestId: input.requestId, taskId: input.applicationId!, object: input.object,
-        affectedCount: 1, version: input.version + 1, processedTime: '2026-11-19T01:00:00Z' }))
-      .mockImplementationOnce(async input => receipt(input));
+        affectedCount: 3, version: input.version + 1, processedTime: '2026-11-19T01:00:00Z' }))
+      .mockImplementationOnce(async input => receipt(input, 3));
     const flow = useReceiving();
-    await flow.scan('BOX-1'); await flow.submit();
+    await flow.scan('CAR-1'); await flow.submit();
     expect(flow.pendingConfirmation.value).not.toBeNull();
     flow.pause();
     const reopened = useReceiving(); reopened.resume();
@@ -397,7 +555,7 @@ describe('receiving 2026-10-12.1', () => {
     const query = vi.spyOn(api, 'query').mockResolvedValueOnce(value).mockResolvedValueOnce(noTask(value))
       .mockReturnValueOnce(new Promise(done => { resolve = done; })).mockResolvedValueOnce(value);
     const confirm = vi.spyOn(api, 'confirm'); let flow = useReceiving(); await flow.scan('BOX-1'); flow.remark.value = '旧备注';
-    const pending = flow.scan('BOX-1'); await Promise.resolve(); expect(query).toHaveBeenCalledTimes(3);
+    const pending = flow.scan('BOX-1'); await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(3));
     flow.dispose(); await flow.scan('BOX-1'); expect(query).toHaveBeenCalledTimes(3); expect(flow.remark.value).toBe('');
     resolve(value); await pending; expect(flow.result.value).toBeNull(); expect(flow.notice.value).toBeNull();
     flow = useReceiving(); flow.resume(); await flow.scan('BOX-1'); expect(flow.result.value).toEqual(value); expect(confirm).not.toHaveBeenCalled();

@@ -174,7 +174,7 @@ describe('receiving', () => {
     for (const invalid of [{ ...valid, totalMaterialQuantity: 3 }, { ...valid, task: undefined }, { ...valid, boxes: [] },
       { ...valid, task: { ...valid.task, taskId: 123 } }, { ...valid, task: { ...valid.task, object: { ...valid.object, containerCode: 'WRONG' } } }]) {
       query.mockResolvedValueOnce(invalid as ReceivingResult);
-      await flow.scan('CAR-RECEIVE');
+      await finish(flow.scan('CAR-RECEIVE'));
       expect(flow.result.value).toBeNull(); expect(flow.notice.value?.error).toBe(true);
     }
     query.mockRestore(); await finish(flow.scan('CAR-RECEIVE'));

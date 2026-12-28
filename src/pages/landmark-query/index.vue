@@ -3,12 +3,12 @@ import { onUnmounted, ref, shallowRef } from 'vue';
 import { onBackPress, onHide, onShow } from '@dcloudio/uni-app';
 import OperationNotice from '../../components/OperationNotice.vue';
 import { ApiRequestError, requestId } from '../../services/nariRequest';
-import { canReleaseLandmark, groupLandmarks, landmarkQueryApi, readLandmarks,
+import { canReleaseLandmark, groupLandmarks, landmarkDisplayStatus, landmarkQueryApi, readLandmarks,
   type Landmark, type LandmarkGroup, type LandmarkStatus, type LandmarkUnbindRequest } from '../../services/landmarkQuery';
 
 const scopes = [{ name: '全部地标', value: 'ALL' }, { name: '斯坦德潜伏车地标', value: 'STANDARD' }] as const;
 const floors = ['一楼', '二楼', '三楼', '四楼'];
-const statusNames: Record<LandmarkStatus, string> = { FREE: '空闲', OCCUPIED: '占用', RESERVED: '预占', UNKNOWN: '未知' };
+const statusNames: Record<LandmarkStatus, string> = { FREE: '空闲', OCCUPIED: '占用' };
 const scopeIndex = ref(0);
 const floor = ref(1);
 const groups = shallowRef<LandmarkGroup[]>([]);
@@ -168,11 +168,11 @@ onUnmounted(pause);
       <view v-for="group in groups" :key="group.code" class="area">
         <view class="heading">{{ floors[floor - 1] }}<text v-if="group.name"> / {{ group.name }}</text></view>
         <view class="grid">
-          <view v-for="row in group.rows" :key="row.locationId" class="tile" :class="'state-' + row.status"
+          <view v-for="row in group.rows" :key="row.locationId" class="tile" :class="'state-' + landmarkDisplayStatus(row)"
             :role="floorReady && canReleaseLandmark(row) ? 'button' : undefined" :tabindex="floorReady && canReleaseLandmark(row) ? 0 : undefined"
             :aria-label="floorReady && canReleaseLandmark(row) ? '释放占用库位 ' + row.locationCode + '，绑定容器 ' + row.containerCode : undefined"
             @tap="askRelease(row)" @keydown.enter="askRelease(row)" @keydown.space.prevent="askRelease(row)">
-            <text class="tile-status">{{ statusNames[row.status] || '未知' }}</text>
+            <text class="tile-status">{{ statusNames[landmarkDisplayStatus(row)] }}</text>
             <view class="tile-info">
               <text v-if="row.locationName" class="name">{{ row.locationName }}</text>
               <text class="code">{{ row.locationCode }}</text>
@@ -228,7 +228,6 @@ button::after { border: 0; }
 .tile, .legend { --fill: #e2e6e6; --ink: #384745; --strip: #5c6b69; }
 .state-FREE { --fill: #b5e5c3; --ink: #123e26; --strip: #23704a; }
 .state-OCCUPIED { --fill: #f7d675; --ink: #483608; --strip: #80590b; }
-.state-RESERVED { --fill: #c1dfef; --ink: #183e54; --strip: #346782; }
 .tile { min-height: 100rpx; display: grid; grid-template-columns: 28rpx minmax(0, 1fr); overflow: hidden; border-radius: 10rpx; background: var(--fill); color: var(--ink); }
 .tile-status { display: flex; align-items: center; justify-content: center; writing-mode: vertical-rl; font-size: 20rpx; letter-spacing: 2rpx; color: white; background: var(--strip); }
 .tile-info { display: flex; flex-direction: column; justify-content: center; gap: 4rpx; padding: 8rpx; overflow-wrap: anywhere; }

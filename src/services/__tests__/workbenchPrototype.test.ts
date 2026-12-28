@@ -44,6 +44,119 @@ describe('离线物流原型工作台', () => {
     element('[data-action="scan-input"]').click();
   }
 
+  it('板件扫码绑箱转箱取消保留草稿，确认后只移动选中的板件', async () => {
+    open('unique-pack');
+    const requests: string[] = [];
+    element('#nari-logistics-prototype').addEventListener('nari-mock-request', event => {
+      const { action, payload } = (event as CustomEvent).detail;
+      if (action === 'transfer-by-codes') requests.push(payload.confirmTransfer ? '确认' : '预览');
+    });
+    scan('BOX-MIX');
+    await vi.waitFor(() => expect(element('[data-stage]').textContent).toContain('BOX-MIX'));
+    for (const code of ['MU-TRANSFER-01', 'MU-NEW-01']) {
+      scan(code);
+      await vi.waitFor(() => expect(element('[data-material-code="' + code + '"]').textContent).toContain(code));
+    }
+    expect(element('[data-material-code="MU-TRANSFER-01"]').textContent).toContain('原箱 BOX-SOURCE-01');
+    for (const action of ['[data-modal-close]', '[data-modal-primary="confirm-transfer"]']) {
+      element('[data-action="pack-success"]').click();
+      await vi.waitFor(() => expect(element('[role="dialog"]').textContent).toContain('确认转箱并混料'));
+      for (const text of ['BOX-SOURCE-01 → BOX-MIX', '新增至 BOX-MIX', '本次转入 1 件，新增 1 件', '混装箱仅用于缴库'])
+        expect(element('[role="dialog"]').textContent).toContain(text);
+      element(action).click();
+      if (action === '[data-modal-close]') {
+        expect(requests).toEqual(['预览']);
+        expect(doc.querySelectorAll('[data-material-code]')).toHaveLength(2);
+      }
+    }
+    await vi.waitFor(() => expect(requests).toEqual(['预览', '预览', '确认']));
+    expect(doc.querySelectorAll('[data-material-code]')).toHaveLength(0);
+    scan('BOX-SOURCE-01');
+    await vi.waitFor(() => expect(element('[role="dialog"]').textContent).toContain('一键解绑'));
+    element('[data-modal-close]').click();
+    expect(element('[data-bound-materials]').textContent).toContain('MU-REMAIN-01');
+    expect(element('[data-bound-materials]').textContent).not.toContain('MU-TRANSFER-01');
+  });
+
+  it('转箱冲突重查后重新预览，确认超时保留原请求', async () => {
+    open('unique-pack');
+    const requests: string[] = [];
+    element('#nari-logistics-prototype').addEventListener('nari-mock-request', event => {
+      const { action, payload } = (event as CustomEvent).detail;
+      if (action === 'transfer-by-codes') requests.push(payload.requestId);
+    });
+    scan('BOX-TARGET');
+    await vi.waitFor(() => expect(element('[data-stage]').textContent).toContain('BOX-TARGET'));
+    scan('MU-TRANSFER-01');
+    await vi.waitFor(() => expect(element('[data-material-code]').textContent).toContain('待转箱'));
+    for (const scenario of ['conflict', 'timeout']) {
+      element('[data-wb="transfer-scenario"][data-value="' + scenario + '"]').click();
+      element('[data-action="pack-success"]').click();
+      await vi.waitFor(() => expect(element('[data-modal-primary]').textContent).toBe('确认转箱'));
+      element('[data-modal-primary]').click();
+      if (scenario === 'conflict') {
+        await vi.waitFor(() => expect(element('[data-wb="refresh-pack"]').textContent).toBe('重查目标箱'));
+        element('[data-wb="refresh-pack"]').click();
+        await vi.waitFor(() => expect(element('[data-action="pack-success"]').textContent).toContain('确认装箱'));
+        expect(requests).toHaveLength(2);
+      }
+    }
+    await vi.waitFor(() => expect(element('[data-modal-primary]').textContent).toBe('重试原确认'));
+    expect(element<HTMLButtonElement>('[data-modal-close]').disabled).toBe(true);
+    element('[data-modal-primary]').click();
+    await vi.waitFor(() => expect(requests).toHaveLength(5));
+    expect(new Set(requests).size).toBe(4);
+    expect(requests[3]).toBe(requests[4]);
+  });
+
+  it('装车原型按已配对料箱统计板件和订单，去重并支持删除', async () => {
+    open('carrier-bind');
+    const counts = () => Array.from(doc.querySelectorAll('.nari-pending-load > span'), item => item.textContent);
+    for (const i of [1, 2]) {
+      scan('CS-0098-0' + i);
+      await vi.waitFor(() => expect(doc.querySelectorAll('[data-action="delete-pair"]')).toHaveLength(i));
+      expect(counts()[0]).toBe('本次待装 ' + (i - 1) + ' 箱');
+      scan('BOX-NR-0' + i);
+      await vi.waitFor(() => expect(counts()).toEqual(['本次待装 ' + i + ' 箱', '板件 ' + (i * 3), '订单 ' + (i + 1)]));
+    }
+    element('[data-action="delete-pair"]').click();
+    expect(counts()).toEqual(['本次待装 1 箱', '板件 3', '订单 2']);
+  });
+
+  it('料箱绑车原型按本次待绑箱汇总板件、跨箱去重订单，移除后重新统计', async () => {
+    open('container-bind');
+    const counts = () => Array.from(doc.querySelectorAll('.nari-pending-load > span'), item => item.textContent);
+    scan('CAR-REL-EMPTY');
+    await vi.waitFor(() => expect(counts()).toEqual(['本次待绑 0 箱', '板件 0', '订单 0']));
+    scan('BOX-REL-NEW-01');
+    await vi.waitFor(() => expect(counts()).toEqual(['本次待绑 1 箱', '板件 30', '订单 2']));
+    scan('BOX-REL-NEW-02');
+    await vi.waitFor(() => expect(counts()).toEqual(['本次待绑 2 箱', '板件 42', '订单 3']));
+    scan('BOX-REL-NEW-03');
+    await vi.waitFor(() => expect(counts()).toEqual(['本次待绑 3 箱', '板件 42', '订单 3']));
+    element('[data-action="container-delete"][data-code="BOX-REL-NEW-01"]').click();
+    expect(counts()).toEqual(['本次待绑 2 箱', '板件 12', '订单 2']);
+    expect(element('.nari-bound-count').textContent).toBe('已绑定 0 箱');
+  });
+
+  it('快速发起物流任务的长列表切换楼层时回到开头，搜索后可找到末项', async () => {
+    open('logistics-create');
+    element('[data-wb="quick-case"][data-value="long"]').click();
+    scan('KW-BOUND-CAR');
+    await vi.waitFor(() => expect(doc.querySelectorAll('.quick-floor[open] .quick-target')).toHaveLength(40));
+    const list = element('[data-quick-list]');
+    list.scrollTop = 1500;
+    element('.quick-floor:last-child summary').click();
+    expect(list.scrollTop).toBe(0);
+    expect(element('.quick-floor[open] .quick-target').textContent).toContain('LM-041');
+    list.scrollTop = 1250;
+    const search = element<HTMLInputElement>('[data-quick-search]');
+    search.value = 'LM-080';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(list.scrollTop).toBe(0);
+    expect(element('.quick-floor[open] .quick-target').textContent).toContain('LM-080');
+  });
+
   it('快速发起物流任务的目标列表和跨楼层搜索结果均只展开一个楼层', async () => {
     open('logistics-create');
     scan('KW-BOUND-CAR');
@@ -55,6 +168,10 @@ describe('离线物流原型工作台', () => {
     element('.quick-floor:nth-child(2) summary').click();
     expect(opened()).toEqual([]);
     const search = element<HTMLInputElement>('[data-quick-search]');
+    expect(Array.from(doc.querySelectorAll('.quick-floor:first-child .quick-storage'), el => el.textContent)).toEqual(['接驳区2 个', '线边区1 个']);
+    search.value = 'st-01';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(doc.querySelectorAll('.quick-target')).toHaveLength(2);
     search.value = '线边区';
     search.dispatchEvent(new Event('input', { bubbles: true }));
     expect(doc.querySelectorAll('.quick-floor')).toHaveLength(2);
@@ -106,14 +223,19 @@ describe('离线物流原型工作台', () => {
   it.each([
     ['KW-BOUND-CAR', true],
     ['KW-03-02', false],
-  ] as const)('快速发起物流任务首扫 %s，补扫或更换料车，沿用首扫目标且不写车位', async (site, rescan) => {
+  ] as const)('快速发起物流任务首扫 %s，补扫或更换料车，刷新目标且不写车位', async (site, rescan) => {
     const car = 'CAR-0101';
     const requests: { action: string; payload: unknown }[] = [];
     doc.addEventListener('nari-mock-request', event => requests.push((event as CustomEvent).detail), true);
     open('logistics-create');
     scan(site);
     await vi.waitFor(() => expect(element('.quick-source').textContent).toContain(site));
-    expect(element<HTMLButtonElement>('.quick-target').disabled).toBe(!rescan);
+    expect(element<HTMLButtonElement>('.quick-target').disabled).toBe(false);
+    if (!rescan) {
+      element('.quick-target').click();
+      expect(element('.quick-target').textContent).toContain('已预选');
+      expect(requests).toHaveLength(1);
+    }
     scan(car);
     if (rescan) {
       await vi.waitFor(() => expect(element('[role="dialog"]').textContent).toContain('更换料车'));
@@ -121,17 +243,143 @@ describe('离线物流原型工作台', () => {
     }
     await vi.waitFor(() => expect(element('.quick-source').textContent).toContain(car));
     await vi.waitFor(() => expect(element('.quick-target')).toBeTruthy());
-    expect(requests.map(r => r.action)).toEqual(['logistics-options', 'container-candidate']);
-    expect(requests.map(r => r.payload)).toEqual([{ scanCode: site }, { scanCode: car }]);
+    expect(requests.map(r => r.action)).toEqual(['logistics-options', 'logistics-options']);
+    expect(requests.map(r => r.payload)).toEqual([{ scanCode: site }, { scanCode: site, vehicleCode: car }]);
     expect(element<HTMLButtonElement>('.quick-target').disabled).toBe(false);
     element('.quick-target').click();
     await vi.waitFor(() => expect(element('[data-stage]').textContent).toContain('运输任务已创建'));
     expect(requests.filter(r => r.action === 'logistics-create').map(r => r.payload)).toEqual([
       expect.objectContaining({ object: { containerType: 'VEHICLE', containerCode: car }, version: 2,
-        originLocationCode: site, destinationLocationCode: 'JBT-01-01' })
+        originLocationCode: site, destinationLocationCode: 'JBT-01-01', bindingSnapshot: expect.stringMatching(/^.{64}$/) })
     ]);
     expect(element('.quick-source').textContent).not.toContain(car);
     expect(doc.querySelector('.quick-target')).toBeNull();
+  });
+
+  it('快速发起物流任务预选在补扫后失效，清除选择且不自动创建', async () => {
+    open('logistics-create');
+    scan('KW-03-02');
+    await vi.waitFor(() => expect(element('.quick-target')).toBeTruthy());
+    element('.quick-target').click();
+    scan('CAR-0102');
+    await vi.waitFor(() => expect(element('.nari-toast').textContent).toContain('预选目标已不可用'));
+    expect(element('[data-device]').textContent).not.toContain('一号接驳台');
+    expect(doc.querySelector('.quick-target[aria-pressed="true"]')).toBeNull();
+  });
+
+  it('快速发起物流任务冲突后只刷新候选，需要重新点选', async () => {
+    const actions: string[] = [];
+    doc.addEventListener('nari-mock-request', event => actions.push((event as CustomEvent).detail.action), true);
+    open('logistics-create');
+    scan('KW-BOUND-CAR');
+    await vi.waitFor(() => expect(element('.quick-target')).toBeTruthy());
+    element('[data-wb="quick-case"][data-value="taken"]').click();
+    element('.quick-target').click();
+    await vi.waitFor(() => expect(element('[data-wb="quick-refresh"]')).toBeTruthy());
+    expect(doc.querySelector('.quick-target')).toBeNull();
+    element('[data-wb="quick-refresh"]').click();
+    await vi.waitFor(() => expect(element('.quick-target').textContent).toContain('二号接驳台'));
+    expect(actions).toEqual(['logistics-options', 'logistics-create', 'logistics-options']);
+  });
+
+  it.each(['KW-CONFLICT', 'KW-TIMEOUT'])('缴库发起异常 %s 仅允许刷新重选或重试原请求', async site => {
+    const requests: { action: string; payload: unknown }[] = [];
+    doc.addEventListener('nari-mock-request', event => requests.push((event as CustomEvent).detail), true);
+    open('warehouse-send');
+    const submit = () => element<HTMLButtonElement>('[data-action="new-business-submit"]');
+    scan(site);
+    await vi.waitFor(() => expect(submit().disabled).toBe(false));
+    scan('CAR-2');
+    await vi.waitFor(() => expect(element('[data-device]').textContent).toContain('BOX-2-01'));
+    submit().click();
+    const conflict = site === 'KW-CONFLICT';
+    await vi.waitFor(() => expect(submit().textContent).toBe(conflict ? '刷新目标' : '重试原请求'));
+    submit().click();
+    if (conflict) {
+      await vi.waitFor(() => expect(element('[data-action="warehouse-destination"]').textContent).toContain('请选择目标地点'));
+      expect(submit().disabled).toBe(true);
+      expect(requests.at(-1)).toMatchObject({ action: 'warehouse-send-query', payload: { scanCode: site, vehicleCode: 'CAR-2' } });
+      expect(requests.filter(item => item.action === 'warehouse-send-submit')).toHaveLength(1);
+    } else {
+      await vi.waitFor(() => expect(element('[data-device]').textContent).toContain('物流任务创建成功'));
+      expect(requests).toHaveLength(4);
+      expect(requests[3]).toEqual(requests[2]);
+    }
+  });
+
+  it('缴库发起补扫移除原目标，必须重新选择，不能自动改派', async () => {
+    open('warehouse-send');
+    scan('KW-EMPTY');
+    await vi.waitFor(() => expect(element('[data-device]').textContent).toContain('一号入库接驳台'));
+    scan('CAR-CHANGE');
+    await vi.waitFor(() => expect(element('.nari-toast').textContent).toContain('原目标地点已不可用'));
+    expect(element<HTMLButtonElement>('[data-action="new-business-submit"]').disabled).toBe(true);
+    element('[data-action="warehouse-destination"]').click();
+    expect(element('[role="dialog"]').textContent).toContain('请选择楼层');
+  });
+
+  it('呼叫空载具原型继续按物理区域选择起点', async () => {
+    open('empty-carrier-call');
+    scan('KW-05-01');
+    await vi.waitFor(() => expect(element('[data-action="choose-origin"]').textContent).toContain('一层 / 缓存区 / 一号缓存位'));
+    element('[data-action="choose-origin"]').click();
+    const modal = element('[role="dialog"]');
+    expect(modal.textContent).toContain('请选择区域');
+    expect(modal.textContent).not.toContain('功能区');
+    expect(element<HTMLSelectElement>('[data-cascade-level="area"]').value).toBe('缓存区');
+  });
+
+  it('缴库发起原型按功能区选择目标，切换楼层后清空功能区和库位', async () => {
+    open('warehouse-send');
+    scan('KW-03-02');
+    await vi.waitFor(() => expect(element('[data-action="warehouse-destination"]').textContent).toContain('一层 / 成品库 / 一号入库接驳台'));
+    element('[data-action="warehouse-destination"]').click();
+    expect(element('[role="dialog"]').textContent).toContain('功能区');
+    const level = (name: string) => element<HTMLSelectElement>('[data-cascade-level="' + name + '"]');
+    function select(name: string, value: string) {
+      level(name).value = value;
+      level(name).dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    expect(level('area').value).toBe('WH-FG');
+    select('floor', 'F2');
+    expect(level('area').value).toBe('');
+    expect(level('slot').disabled).toBe(true);
+    select('area', 'WH-AS');
+    expect(level('slot').value).toBe('');
+    select('slot', 'KW-WH-03');
+    element('[data-modal-primary="cascade-confirm:warehouse"]').click();
+    expect(element('[data-action="warehouse-destination"]').textContent).toContain('二层 / 立库区 / 立库入库位');
+  });
+
+  it.each(['KW-EMPTY', 'KW-03-02'])('缴库发起首扫 %s，补扫或重扫刷新关联料箱与目标并保留有效选择', async site => {
+    const requests: { action: string; payload: unknown }[] = [];
+    doc.addEventListener('nari-mock-request', event => requests.push((event as CustomEvent).detail), true);
+    open('warehouse-send');
+    const submit = () => element<HTMLButtonElement>('[data-action="new-business-submit"]');
+    const screen = () => element('[data-device]').textContent;
+    scan(site);
+    await vi.waitFor(() => expect(screen()).toContain('一号入库接驳台'));
+    expect(submit().disabled).toBe(site === 'KW-EMPTY');
+    expect(screen()).toContain(site === 'KW-EMPTY' ? '请补扫载具' : 'CAR-NR-0098');
+    for (const code of ['CAR-2', 'CAR-3']) {
+      scan(code);
+      await vi.waitFor(() => expect(screen()).toContain(code));
+      expect(screen()).toContain(site);
+      expect(screen()).toContain('一号入库接驳台');
+      expect(screen()).toContain('关联料箱');
+      expect(screen()).toContain('关联物料2 件');
+      expect(screen()).toContain('BOX-' + code.slice(4) + '-01');
+      expect(screen()).not.toContain('BOX-NR-240821');
+    }
+    expect(screen()).not.toContain('BOX-2-01');
+    expect(requests.map(r => r.action)).toEqual(Array(3).fill('warehouse-send-query'));
+    expect(requests.map(r => r.payload)).toEqual([{ scanCode: site }, { scanCode: site, vehicleCode: 'CAR-2' },
+      { scanCode: site, vehicleCode: 'CAR-3' }]);
+    submit().click();
+    await vi.waitFor(() => expect(screen()).toContain('请先扫描起始库位'));
+    expect(requests.at(-1)).toMatchObject({ action: 'warehouse-send-submit',
+      payload: { scanCode: site, scanType: 'LOCATION', object: { containerCode: 'CAR-3', containerType: 'VEHICLE' },
+        version: 2, destinationLocationCode: 'JBT-WH-01', bindingSnapshot: expect.stringMatching(/^.{64}$/) } });
   });
 
   it.each([
@@ -140,7 +388,7 @@ describe('离线物流原型工作台', () => {
     ['BOX-NR-240821', '单箱成功'],
     ['CAR-LOCKED', '申请失败'],
   ])('缴库申请后续缴库发起交互（%s，%s）', async (code, choice) => {
-    const requests: { action: string; payload: { code?: string; containerCode?: string } }[] = [];
+    const requests: { action: string; payload: { code?: string; containerCode?: string; scanCode?: string } }[] = [];
     doc.addEventListener('nari-mock-request', event => requests.push((event as CustomEvent).detail), true);
     open('warehouse-apply');
     scan(code);
@@ -162,11 +410,13 @@ describe('离线物流原型工作台', () => {
         expect(element('.nari-appbar-title').textContent).toBe('缴库发起');
         const screen = element('[data-device]').textContent;
         for (const value of [code, 'KW-03-02', '一号入库接驳台', '8 件']) expect(screen).toContain(value);
-        expect(requests.filter(r => r.action === 'warehouse-send-query').map(r => r.payload.code)).toEqual([code]);
+        expect(requests.filter(r => r.action === 'warehouse-send-query').map(r => r.payload.scanCode)).toEqual([code]);
         expect(requests.some(r => r.action === 'warehouse-send-submit')).toBe(false);
         submit().click();
         await vi.waitFor(() => expect(element('.nari-toast').textContent).toContain('物流任务创建成功'));
-        expect(requests.filter(r => r.action === 'warehouse-send-submit').map(r => r.payload.containerCode)).toEqual([code]);
+        expect(requests.filter(r => r.action === 'warehouse-send-submit')).toMatchObject([
+          { payload: { scanCode: code, scanType: 'VEHICLE', object: { containerCode: code } } }
+        ]);
       }
     }
     if (choice !== '是') {
@@ -274,7 +524,111 @@ describe('离线物流原型工作台', () => {
     open('pending-tasks');
     expect(element('[data-stage]').textContent).toContain('无车多箱');
     open('receive-box'); scan('BOX-B');
-    expect(element('[data-stage]').textContent).toContain('待接收1 箱');
+    expect(element('[data-stage]').textContent).toContain('待接收料箱2 / 2 箱');
+    expect(Array.from(doc.querySelectorAll<HTMLElement>('[data-wb="receipt-lines"]'), row => row.dataset.value).sort())
+      .toEqual(['BOX-A', 'BOX-B']);
+    expect(element('[data-wb="receipt-lines"][data-value="BOX-B"]').textContent).toContain('已扫');
+    element('[data-wb="receive-application"]').click();
+    element('[data-modal-close]').click();
+    scan('BOX-A');
+    expect(element('.nari-toast').textContent).toContain('已完成接收');
+  });
+
+  async function scanApplication(code: string) {
+    scan(code);
+    const submit = () => element<HTMLButtonElement>('[data-wb="batch-submit"], [data-action="new-business-submit"]');
+    await vi.waitFor(() => expect(submit().disabled).toBe(false));
+    return submit();
+  }
+
+  it.each(['BOX-LATE-REJECT', 'CAR-LATE-REJECT'])('缴库申请 %s 超时后重新进页核实拒绝，原箱与原车可重新扫码', async code => {
+    open('warehouse-apply');
+    const actions: { action: string; payload: { requestId?: string } }[] = [];
+    doc.addEventListener('nari-mock-request', event => actions.push((event as CustomEvent).detail), true);
+    (await scanApplication(code)).click();
+    await vi.waitFor(() => expect(element('.application-result').textContent).toContain('未能确认'));
+    open('home'); open('warehouse-apply');
+    expect(element('.application-result').textContent).toContain('未达到80%');
+    expect(doc.querySelector('[data-wb="application-verify"], [data-wb="application-open"]')).toBeNull();
+    await scanApplication(code);
+    const requests = actions.filter(item => item.payload.requestId);
+    expect(requests.map(item => item.action)).toEqual(['warehouse-apply-submit', 'warehouse-application-verify']);
+    expect(requests[1].payload.requestId).toBe(requests[0].payload.requestId);
+  });
+
+  it('缴库申请重扫原车核实成功后沿用缴库发起询问', async () => {
+    open('warehouse-apply');
+    (await scanApplication('CAR-TIMEOUT')).click();
+    await vi.waitFor(() => expect(element('.application-result').textContent).toContain('未能确认'));
+    scan('CAR-TIMEOUT');
+    await vi.waitFor(() => expect(element('[role="dialog"]').textContent).toContain('是否发起缴库'));
+    expect(element('[role="dialog"]').textContent).toContain('CAR-TIMEOUT');
+  });
+
+  it('缴库申请多箱超时，重新进页只查询原请求，明确拒绝后两箱均能重扫', async () => {
+    open('warehouse-apply');
+    const actions: { action: string; payload: { requestId?: string } }[] = [];
+    doc.addEventListener('nari-mock-request', event => actions.push((event as CustomEvent).detail), true);
+    scan('BOX-A');
+    await vi.waitFor(() => expect(element('.batch-box').textContent).toContain('BOX-A'));
+    scan('BOX-LATE-REJECT');
+    await vi.waitFor(() => expect(doc.querySelectorAll('.batch-box')).toHaveLength(2));
+    element('[data-wb="batch-submit"]').click();
+    await vi.waitFor(() => expect(element('.application-result').textContent).toContain('未能确认'));
+    open('home');
+    open('warehouse-apply');
+    expect(element('.application-result').textContent).toContain('未达到80%');
+    expect(doc.querySelector('[data-wb="application-verify"], [data-wb="application-open"]')).toBeNull();
+    scan('BOX-LATE-REJECT');
+    await vi.waitFor(() => expect(element('.batch-box').textContent).toContain('BOX-LATE-REJECT'));
+    scan('BOX-A');
+    await vi.waitFor(() => expect(doc.querySelectorAll('.batch-box')).toHaveLength(2));
+    const requests = actions.filter(item => ['warehouse-batch-submit', 'warehouse-application-verify'].includes(item.action));
+    expect(requests.map(item => item.action)).toEqual(['warehouse-batch-submit', 'warehouse-application-verify']);
+    expect(requests[1].payload.requestId).toBe(requests[0].payload.requestId);
+  });
+
+  it('缴库申请超时后清空再核实只查询原请求，返回完整回执并进入待接收', async () => {
+    open('warehouse-apply');
+    const actions: { action: string; payload: { requestId?: string } }[] = [];
+    doc.addEventListener('nari-mock-request', event => actions.push((event as CustomEvent).detail), true);
+    scan('BOX-TIMEOUT');
+    await vi.waitFor(() => expect(element('.batch-box').textContent).toContain('BOX-TIMEOUT'));
+    element('[data-wb="batch-submit"]').click();
+    await vi.waitFor(() => expect(element('.application-result').textContent).toContain('未能确认'));
+    element('[data-wb="batch-clear"]').click();
+    element('[data-wb="application-open"]').click();
+    element('[data-wb="application-verify"]').click();
+    await vi.waitFor(() => expect(element('.nari-toast').textContent).toContain('缴库申请成功'));
+    expect(element('.nari-toast').textContent).toContain('SAP-');
+    const submissions = actions.filter(item => item.action === 'warehouse-apply-submit');
+    expect(submissions).toHaveLength(1);
+    expect(actions.filter(item => item.action === 'warehouse-application-verify')).toEqual([{
+      action: 'warehouse-application-verify', payload: {
+        requestId: submissions[0].payload.requestId, eventType: 'nari_warehouse_applications_submit', page: 1, size: 2
+      }
+    }]);
+    open('pending-tasks');
+    expect(element('[data-stage]').textContent).toContain('BOX-TIMEOUT');
+  });
+
+  it('缴库申请原型中部分成功保护整批，其他箱可继续扫码，明确拒绝只结束该笔', async () => {
+    open('warehouse-apply');
+    scan('BOX-A');
+    await vi.waitFor(() => expect(element('.batch-box').textContent).toContain('BOX-A'));
+    scan('BOX-SAP-PARTIAL');
+    await vi.waitFor(() => expect(doc.querySelectorAll('.batch-box')).toHaveLength(2));
+    element('[data-wb="batch-submit"]').click();
+    await vi.waitFor(() => expect(element('.application-result').textContent).toContain('逐单核对'));
+    expect(element('.application-result').textContent).toContain('BOX-A');
+    scan('BOX-SAP-REJECTED');
+    await vi.waitFor(() => expect(element('.batch-box').textContent).toContain('BOX-SAP-REJECTED'));
+    element('[data-wb="batch-submit"]').click();
+    await vi.waitFor(() => expect(element('.application-result').textContent).toContain('未达到80%'));
+    expect(doc.querySelector('[data-wb="application-verify"]')).toBeNull();
+    scan('BOX-A');
+    await vi.waitFor(() => expect(element('.application-result').textContent).toContain('BOX-SAP-PARTIAL'));
+    expect(doc.querySelector('.batch-box')).toBeNull();
   });
 
   it('缴库申请重扫定位，误扫和失败保留料箱，移除至一箱保留列表，移除最后一箱重置', async () => {
@@ -350,7 +704,7 @@ describe('离线物流原型工作台', () => {
     const headings = () => Array.from(doc.querySelectorAll('.landmark-group h3'), h => h.textContent);
     expect(Array.from(doc.querySelectorAll('[data-wb="landmark-floor"]'), b => b.textContent)).toEqual(['一楼', '二楼', '三楼', '四楼']);
     expect(element('[data-wb="landmark-floor"][aria-pressed="true"]').textContent).toBe('一楼');
-    expect(Array.from(doc.querySelectorAll('.landmark-legend span'), s => s.textContent)).toEqual(['空闲', '占用', '预占', '未知']);
+    expect(Array.from(doc.querySelectorAll('.landmark-legend span'), s => s.textContent)).toEqual(['空闲', '占用']);
     for (const floor of [1, 2, 3, 4]) {
       element(`[data-wb="landmark-floor"][data-value="${floor}"]`).click();
       const codes = tiles().map(tile => tile.querySelector('small')?.textContent);
@@ -388,7 +742,8 @@ describe('离线物流原型工作台', () => {
     expect(releases).toHaveLength(0);
     element('[data-wb="landmark-release"]').click();
     element('[data-modal-primary="landmark-confirm-release"]').click();
-    await vi.waitFor(() => expect(element('.landmark-tile .tile-state').textContent).toBe('未知'));
+    await vi.waitFor(() => expect(doc.querySelector('[data-wb="landmark-release"][data-value="1F01-01-001"]')).toBeNull());
+    expect(element('.landmark-tile .tile-state').textContent).toBe('占用');
     expect(releases).toEqual([{
       locationCode: '1F01-01-001', bindingVersion: '1'.padStart(64, '0'), requestId: expect.stringMatching(/^[a-f0-9-]{36}$/)
     }]);
@@ -427,18 +782,44 @@ describe('离线物流原型工作台', () => {
     reason.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
+  it('扫整车申请中的任意一箱带出所有待收箱，点选接收后整单退出清单', () => {
+    const requests: { action: string; payload: unknown }[] = [];
+    doc.addEventListener('nari-mock-request', event => requests.push((event as CustomEvent).detail), true);
+    open('receive-box');
+    scan('BOX-AP-02');
+    expect(element('[data-stage]').textContent).toContain('扫描箱码BOX-AP-02');
+    expect(element('[data-stage]').textContent).toContain('待接收料箱4 / 4 箱');
+    expect(requests).toContainEqual({ action: 'receiving/application-scan', payload: { scanCode: 'BOX-AP-02' } });
+    expect(element('[data-wb="receive-application"]').textContent).toBe('确认接收（4 箱）');
+    expect(Array.from(doc.querySelectorAll<HTMLElement>('[data-wb="receipt-lines"]'), row => row.dataset.value))
+      .toEqual(['BOX-AP-01', 'BOX-AP-02', 'BOX-AP-03', 'BOX-AP-04']);
+    element('[data-wb="receipt-lines"][data-value="BOX-AP-03"]').click();
+    expect(element('[role="dialog"]').textContent).toContain('MU-01-2-0');
+    element('[data-modal-close]').click();
+    const remark = element<HTMLTextAreaElement>('[data-receipt-remark]');
+    remark.value = ' 核对完成 '; remark.dispatchEvent(new Event('input', { bubbles: true }));
+    element('[data-wb="receive-application"]').click();
+    expect(requests.filter(item => item.action === 'receiving/confirm-application')).toEqual([{
+      action: 'receiving/confirm-application', payload: { scanCode: 'BOX-AP-02', requestId: expect.any(String), applicationId: '1',
+        pendingBoxDetailIds: ['10001', '10002', '10003', '10004'], version: 1, remark: '核对完成' }
+    }]);
+    expect(element('[role="dialog"]').textContent).toContain('是否解绑车与位置关系');
+    element('[data-modal-close]').click();
+    open('pending-tasks');
+    expect(doc.querySelector('[data-wb="choose-reject-boxes"][data-value="JK-DEMO-01"]')).toBeNull();
+  });
+
   it('跨申请不予上架统一使用一个原因，仅处理已选箱，余箱仍可接收', () => {
     const choose = '[data-wb="choose-reject-boxes"][data-value="JK-DEMO-01"]';
     const apply = '[data-modal-primary="apply-reject-boxes"]';
     const footer = () => element<HTMLButtonElement>('[data-wb="reject"]');
-    open('receive-box');
-    scan('BOX-AP-01');
-    element('[data-wb="receive-application"]').click();
-    expect(element('[role="dialog"]').textContent).toContain('是否解绑车与位置关系');
-    element('[data-modal-primary="confirm-release"]').click();
-    expect(element('[role="dialog"]').textContent).toContain('等待料箱处理');
-    element('[data-modal-close]').click();
     open('pending-tasks');
+    element(choose).click();
+    element('[data-reject-box][value="BOX-AP-01"]').click();
+    element(apply).click();
+    footer().click();
+    setRejectionReason('待返修');
+    element('[data-modal-primary="reject-confirm"]').click();
     element('[data-wb="app-details"][data-value="JK-DEMO-01"]').click();
     expect(element('[role="dialog"]').textContent).toContain('SO-20260901-018 · 5 件');
     element('[data-modal-close]').click();
@@ -484,7 +865,7 @@ describe('离线物流原型工作台', () => {
     expect(doc.querySelector('[data-reject-single="JK-DEMO-02"]')).toBeNull();
     expect(element<HTMLInputElement>('[data-reject-single="JK-DEMO-03"]').checked).toBe(false);
     expect(element(choose).closest('.wb-card')?.textContent)
-      .toContain('待接收 1 箱 · 实收 1 / 4 箱 · 不予上架 2 箱');
+      .toContain('待接收 1 箱 · 实收 0 / 4 箱 · 不予上架 3 箱');
     expect(state()).toBe('false');
     element(choose).click();
     expect(Array.from(doc.querySelectorAll<HTMLInputElement>('[data-reject-box]'), el => el.value)).toEqual(['BOX-AP-04']);
@@ -501,9 +882,11 @@ describe('离线物流原型工作台', () => {
       scan(code);
       expect(element('.nari-toast').textContent).toContain('外箱破损');
     }
-    scan('CAR-AP-01');
+    scan('BOX-AP-04');
     expect(Array.from(doc.querySelectorAll<HTMLElement>('[data-wb="receipt-lines"]'), el => el.dataset.value))
-      .toEqual(['BOX-AP-04']);
+      .toEqual(['BOX-AP-01', 'BOX-AP-02', 'BOX-AP-03', 'BOX-AP-04']);
+    expect(element('[data-wb="receipt-lines"][data-value="BOX-AP-02"]').textContent).toContain('不予上架');
+    expect(element('[data-wb="receive-application"]').textContent).toBe('确认接收（1 箱）');
     element('[data-wb="receive-application"]').click();
     element('[data-modal-close]').click();
     open('pending-tasks');

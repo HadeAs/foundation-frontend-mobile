@@ -4,7 +4,8 @@ import type { MaterialLine } from '../services/vehicleLoading';
 import type { LocationContainer } from '../services/locationBinding';
 import { ApiRequestError, requestId } from '../services/nariRequest';
 import { useWarehouseBatch } from './useWarehouseBatch';
-import { useWarehouseApplicationPending } from './useWarehouseApplicationPending';
+import { validApplicationReceipt, type ApplicationProof, type ApplicationResult } from '../services/warehouseApplicationResult';
+import { useWarehouseApplicationPending, vehicleCode, type ApplicationInput, type PendingApplication } from './useWarehouseApplicationPending';
 
 export function useWarehouseApplication() {
   // The scan order is also the submission order. Only individual boxes can accumulate.
@@ -13,19 +14,20 @@ export function useWarehouseApplication() {
   const boxes = computed(() => object.value?.scanType === 'BOX' ? scans.value : []);
   const multiple = computed(() => boxes.value.length > 1);
   const detail = shallowRef<BoxMaterials | null>(null);
-  const completedVehicle = shallowRef<{ code: string; sapNos: string[] } | null>(null);
+  const completedVehicle = shallowRef<{ code: string; applicationNo: string; sapNos: string[] } | null>(null);
   const busy = ref(false);
   const writing = ref(false);
   const saved = useWarehouseApplicationPending();
-  const { pending } = saved;
-  const batch = useWarehouseBatch(saved.blocked);
-  const batchPending = computed(() => !object.value && !pending.value ? batch.pending.value : null);
-  const storageError = computed(() => saved.storageError.value || batch.storageError.value);
+  const { pending, storageError, entries } = saved;
+  const batch = useWarehouseBatch();
+  const rejection = ref('');
+  const rejectionMessage = ref('');
   const notice = ref<{ text: string; error: boolean } | null>(null);
   const disabled = computed(() => busy.value || writing.value || !!detail.value || !!completedVehicle.value || !!storageError.value);
   const eligible = computed(() => !!object.value?.eligibility.allowed && object.value.totalMaterialQuantity > 0);
   const collecting = computed(() => boxes.value.length > 0 && eligible.value && (!pending.value || writing.value));
-  const canSubmit = computed(() => !disabled.value && (object.value ? eligible.value : !!(pending.value || batchPending.value)));
+  const canSubmit = computed(() => !disabled.value && eligible.value && !pending.value);
+  const canVerify = computed(() => !disabled.value && !!pending.value && !pending.value.conflict);
   const totals = computed(() => {
     const orders = new Set<string>();
     let quantity = 0;
@@ -62,7 +64,17 @@ export function useWarehouseApplication() {
   let generation = 0;
   let active = true;
   function notify(text: string, error = false) { notice.value = { text, error }; }
-  function resetView() { generation++; saved.select(null); scans.value = []; detail.value = null; completedVehicle.value = null; busy.value = false; notice.value = null; }
+  function resetView() {
+    generation++;
+    saved.select(null);
+    scans.value = [];
+    detail.value = null;
+    completedVehicle.value = null;
+    busy.value = false;
+    notice.value = null;
+    rejection.value = '';
+    rejectionMessage.value = '';
+  }
   function clear() { if (!storageError.value && !writing.value && !completedVehicle.value) resetView(); }
   function pause() { active = false; }
   function dispose() { active = false; resetView(); }
@@ -70,10 +82,27 @@ export function useWarehouseApplication() {
     active = true;
     if (!saved.sameScope()) resetView();
     if (!writing.value) {
-      // Keep the current box (or the cleared page) when waking. A storage repair can recover the latest entry.
-      const target = multiple.value ? null : object.value?.object ?? pending.value?.input.object;
-      saved.restore(target ?? (saved.storageError.value ? undefined : null));
-      batch.restore();
+      const repairing = !!storageError.value;
+      saved.restore(repairing ? undefined : pending.value?.input.requestId ?? null);
+      if (repairing && pending.value) scans.value = [];
+      if (!storageError.value) return recoverApplications();
+    }
+  }
+  async function recoverApplications() {
+    const view = generation;
+    const selected = pending.value?.input.requestId;
+    const history = entries.value.filter(entry => !entry.conflict);
+    // No page-wide busy lock. Scans of an unrelated box must not wait for history.
+    for (const entry of history) {
+      if (!active || !saved.sameScope() || storageError.value) return;
+      if (!entries.value.some(row => row.input.requestId === entry.input.requestId)) continue;
+      const visible = () => view === generation && selected === entry.input.requestId && !object.value && !busy.value;
+      try {
+        const result = await saved.reconcile(entry);
+        if (visible() && saved.sameScope()) presentResult(entry, result, 'history');
+      } catch (error) {
+        if (visible() && saved.sameScope()) notify(error instanceof Error ? error.message : '请核对原申请', true);
+      }
     }
   }
   async function run(action: (current: () => boolean) => Promise<void>) {
@@ -130,17 +159,35 @@ export function useWarehouseApplication() {
         locate?.(index);
         throw new Error('该料箱已在清单中，请勿重复扫描');
       }
+      async function canResumeScan(prior: PendingApplication): Promise<boolean> {
+        if (!prior.conflict) {
+          const result = await saved.reconcile(prior);
+          if (!current()) return false;
+          if (result.kind === 'SAP_REJECTED' || result.kind === 'PRE_SAP_FAILURE') return true;
+          if (result.kind === 'SUCCEEDED') {
+            // A related box or a different vehicle must not prompt dispatch of the original vehicle.
+            if (!append && vehicleCode(prior.input) === code) showReceipt(prior, result.receipt);
+            else notify('原申请已缴库，申请单号：' + result.receipt.applicationNo + '，缴库单号：' + result.receipt.sapDocumentNos.join('、'));
+            return false;
+          }
+        }
+        if (!append) saved.select(prior.input.requestId);
+        throw new Error('该车或料箱有待核实的缴库申请，请核实原请求');
+      }
       rejectDuplicate(code);
-      const result = await readObject(code);
-      if (!current()) return;
-      batch.restore();
-      if (storageError.value) return;
-      if (batch.overlaps(result)) throw new Error('该料箱存在待核实的整批申请，请先核实原请求');
+      // A scan alias or a vehicle may reveal another protected box only after resolution.
+      // Always read a fresh version after a rejection releases the original application.
+      let prior = saved.overlap([code]);
+      let result: ApplicationObject;
+      do {
+        if (prior && (!(await canResumeScan(prior)) || !current())) return;
+        result = await readObject(code);
+        if (!current()) return;
+        prior = saved.overlap([result.object.containerCode, ...result.boxes.map(box => box.boxCode)]);
+      } while (prior);
       if (append) {
         if (result.scanType !== 'BOX') throw new Error('料箱和料车不能一起申请，如需整车缴库请先清空页面');
         if (result.object.containerCode !== code) rejectDuplicate(result.object.containerCode);
-        if (batch.pending.value) throw new Error('还有整批申请待核实，请先核实原请求');
-        if (saved.blocked(result.object.containerCode)) throw new Error('该料箱有待核实的缴库申请');
         const rows = [...scans.value, result];
         batch.checkList(rows);
         saved.select(null);
@@ -148,7 +195,6 @@ export function useWarehouseApplication() {
         locate?.(rows.length - 1);
         return;
       }
-      saved.restore(result.object);
       scans.value = [result];
       if (!result.eligibility.allowed) notify(result.eligibility.reason!, true);
       else if (!result.totalMaterialQuantity) notify('当前对象无可处理物料', true);
@@ -159,7 +205,6 @@ export function useWarehouseApplication() {
     const remaining = boxes.value.filter(row => row.object.containerCode !== code);
     if (!remaining.length) { resetView(); return; }
     scans.value = remaining;
-    if (remaining.length === 1) saved.restore(remaining[0].object);
     notice.value = null;
   }
   async function openMaterials(boxCode: string) {
@@ -175,68 +220,108 @@ export function useWarehouseApplication() {
     });
   }
   function closeMaterials() { if (active && !busy.value) detail.value = null; }
-  async function submit() {
-    if (!canSubmit.value || !active || !saved.sameScope()) return;
-    if (multiple.value || batchPending.value) {
-      const original = batchPending.value?.input;
-      await run(async current => {
-        const input = original ?? await batch.prepare(boxes.value, () => active && current(), readObject, latest => {
-          scans.value = scans.value.map(row => row.object.containerCode === latest.object.containerCode ? latest : row);
-        });
-        if (!input || !active || !current()) return;
-        writing.value = true;
-        try {
-          const number = await batch.send(input, !!original);
-          if (!current()) return;
-          resetView();
-          notify('缴库申请成功，申请单号 ' + number);
-        } catch (error) {
-          if (current() && batch.pending.value) scans.value = [];
-          throw error;
-        } finally { writing.value = false; }
-      });
+  function selectPending(id: string) {
+    if (disabled.value || !active || object.value) return;
+    resetView();
+    saved.restore(id);
+  }
+
+  function showReceipt(entry: PendingApplication, receipt: ApplicationProof) {
+    resetView();
+    const code = vehicleCode(entry.input);
+    if (code) completedVehicle.value = { code, applicationNo: receipt.applicationNo, sapNos: receipt.sapDocumentNos };
+    else notify('缴库申请成功，申请单号：' + receipt.applicationNo + '，缴库单号：' + receipt.sapDocumentNos.join('、'));
+  }
+
+  async function lookup(entry: PendingApplication, current: () => boolean, source: 'manual' | 'submit') {
+    const result = await saved.reconcile(entry);
+    if (current()) presentResult(entry, result, source);
+  }
+
+  function presentResult(original: PendingApplication, result: ApplicationResult, source: 'manual' | 'submit' | 'history') {
+    switch (result.kind) {
+      case 'SUCCEEDED':
+        showReceipt(original, result.receipt);
+        return;
+      case 'SAP_REJECTED': case 'PRE_SAP_FAILURE': {
+        resetView();
+        // A previous response can still say "待核实" long after SAP rejected the application.
+        const originalMessage = original.httpStatus && source === 'submit' ? original.reason : '';
+        rejection.value = result.reason || originalMessage || (
+          result.kind === 'SAP_REJECTED' ? 'SAP 拒绝本次缴库申请' : '本次申请在 SAP 建单前失败');
+        if (originalMessage !== rejection.value) rejectionMessage.value = originalMessage;
+        notify(rejection.value, true);
+        return;
+      }
+      case 'SAP_PARTIAL': case 'SAP_UNKNOWN':
+        if (source === 'manual') notify(result.kind === 'SAP_PARTIAL' ? 'SAP 已受理部分订单' : 'SAP 缴库结果暂无法确认', true);
+        return;
+      case 'VERIFY':
+        if (source === 'manual') notify('尚未核实申请结果，请稍后核实或联系管理员', true);
+    }
+  }
+
+  async function verify() {
+    const entry = pending.value;
+    if (!entry || !canVerify.value) return;
+    await run(current => lookup(entry, current, 'manual'));
+  }
+
+  async function handleFailure(entry: PendingApplication, error: unknown, current: () => boolean) {
+    const response = error instanceof ApiRequestError ? error : undefined;
+    const status = response?.statusCode;
+    const reason = error instanceof Error && error.message && error.message !== 'ok'
+      ? error.message : '申请回执不完整或与本次请求不一致，请核实原请求';
+    // A conflict warning can only tighten protection. Never infer a terminal result from text.
+    const conflict = /(?:requestId|请求(?:号|标识|编号|ID)|幂等键).*(?:冲突|不同|不一致|已使用|被占用|重复|不匹配|conflict)/i.test(reason);
+    if (!conflict && status && [400, 401, 403, 404, 422].includes(status) && response?.data == null) {
+      saved.settle(entry);
+      if (current()) {
+        if (!multiple.value && object.value) scans.value = [{ ...object.value, eligibility: { allowed: false, reason } }];
+        notify(reason, true);
+      }
       return;
     }
-    const replay = !!pending.value;
-    const value = object.value?.object;
-    const input = pending.value?.input || { requestId: requestId(), object: { containerType: value!.containerType, containerCode: value!.containerCode }, version: value!.version };
-    await run(async (current) => {
-      batch.restore();
-      if (storageError.value) return;
-      if (object.value && batch.overlaps(object.value)) throw new Error('请先核实该料箱的整批申请');
-      saved.begin(input, replay);
+    const record = saved.settle(entry, { reason, ...(conflict ? { conflict: true } : {}),
+      ...(response ? { httpStatus: status, responseBody: response.responseBody, traceId: response.traceId } : {}) });
+    if (!current() || !record) return;
+    scans.value = [];
+    notify(reason, true);
+    // These statuses also cover unrelated failures. Only the original operation can settle them.
+    if (!conflict && (status === 409 || status === 503)) {
+      writing.value = false;
+      await lookup(record, current, 'submit');
+    }
+  }
+
+  async function submit() {
+    const row = object.value;
+    if (!canSubmit.value || !row || !active || !saved.sameScope()) return;
+    await run(async current => {
+      const { containerType, containerCode, version } = row.object;
+      const input: ApplicationInput | undefined = multiple.value
+        ? await batch.prepare(boxes.value, () => active && current(), readObject, latest => {
+          scans.value = scans.value.map(item => item.object.containerCode === latest.object.containerCode ? latest : item);
+        })
+        : { requestId: requestId(), object: { containerType, containerCode }, version };
+      if (!input || !active || !current()) return;
+      const entry = saved.begin(input, row.boxes.map(box => box.boxCode));
       writing.value = true;
       try {
-        const result = await api.submit(input.object, input.version, input.requestId);
-        if (result != null && (typeof result !== 'object' || Array.isArray(result) || 'resultType' in result ||
-          (result.requestId != null && result.requestId !== input.requestId))) {
-          throw new Error('申请回执与本次请求不一致，请核实后重试原请求');
+        let result: ApplicationProof;
+        try {
+          result = 'boxes' in input ? await api.submitBatch(input) : await api.submit(input.object, input.version, input.requestId);
+          if (!validApplicationReceipt(result, input.requestId)) throw new Error('申请回执与本次请求不一致，请核实原请求');
+        } catch (error) {
+          await handleFailure(entry, error, current);
+          return;
         }
-        saved.settle(input.requestId);
-        if (!current()) return;
-        resetView();
-        const sapNos = Array.isArray(result?.sapDocumentNos) ? result.sapDocumentNos.filter(no => text(no)) : [];
-        if (input.object.containerType === 'VEHICLE') {
-          completedVehicle.value = { code: input.object.containerCode, sapNos };
-        } else {
-          notify(sapNos.length ? `缴库申请成功，缴库单号：${sapNos.join('、')}` : '缴库申请成功');
-        }
-      } catch (error) {
-        if (!storageError.value) {
-          // 408/409 can represent a partial SAP operation. Keep the original request for that container.
-          if (!replay && error instanceof ApiRequestError && error.statusCode >= 400 && error.statusCode < 500 && ![408, 409].includes(error.statusCode)) {
-            saved.settle(input.requestId);
-            if (current() && object.value) {
-              scans.value = [{ ...object.value, eligibility: { allowed: false, reason: error.message } }];
-            }
-          } else {
-            saved.settle(input.requestId, error instanceof Error && error.message || '请求失败，请核实结果');
-          }
-        }
-        throw error;
-      }
-      finally { writing.value = false; }
+        saved.settle(entry);
+        if (current()) showReceipt(entry, result);
+      } finally { writing.value = false; }
     });
   }
-  return { boxes, multiple, totals, collecting, removeBox, batchPending, pending, storageError, object, orders, detail, completedVehicle, busy, writing, disabled, canSubmit, notice, notify, clear, pause, resume, dispose, scan, openMaterials, closeMaterials, submit };
+  return { boxes, multiple, totals, collecting, removeBox, entries, selectPending, pending, rejection, rejectionMessage, storageError,
+    object, orders, detail, completedVehicle, busy, writing, disabled, canSubmit, canVerify, notice, notify, clear, pause,
+    resume, dispose, scan, openMaterials, closeMaterials, submit, verify };
 }

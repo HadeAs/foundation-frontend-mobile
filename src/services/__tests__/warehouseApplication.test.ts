@@ -145,10 +145,11 @@ describe('warehouse application', () => {
     const submit = vi.spyOn(api, 'submit');
     submit.mockResolvedValueOnce(receipt);
     await flow.submit();
-    expect(flow.object.value).not.toBeNull();
+    expect(flow.pending.value?.boxCodes).toEqual(['BOX-NR-240818']);
     expect(flow.notice.value?.text).toContain('回执与本次请求不一致');
-    submit.mockImplementationOnce(async (_object, _version, id) => ({ ...receipt, requestId: id! }));
-    await flow.submit();
+    vi.spyOn(api, 'verify').mockImplementationOnce(async id => ({ kind: 'SUCCEEDED', receipt: { ...receipt, requestId: id } }));
+    await finish(flow.verify());
+    expect(submit).toHaveBeenCalledOnce();
     expect(flow.object.value).toBeNull();
     expect(flow.notice.value?.text).toContain('SAP-1、SAP-2');
   });

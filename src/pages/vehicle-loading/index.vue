@@ -9,7 +9,7 @@ import { usePdaScanner } from '../../composables/usePdaScanner';
 import { useVehicleLoading } from '../../composables/useVehicleLoading';
 
 const flow = useVehicleLoading();
-const { pairs, pending, completeCount, busy, notice, canSubmit, notify, clear, scan, remove, submit } = flow;
+const { pairs, pending, pendingSummary, completeCount, busy, notice, canSubmit, notify, clear, scan, remove, submit } = flow;
 const input = ref('');
 const contentStateName = { UNKNOWN: '未确认', EMPTY: '已确认空载', LOADED: '已确认非空' };
 const disabled = busy;
@@ -43,7 +43,9 @@ function goBack() { if (!busy.value) uni.navigateBack(); }
       <ScanInput v-model="input" :placeholder="pending ? '扫描第 ' + pairs.length + ' 对箱子编码' : '扫描载具库位号'"
         :disabled="busy" show-scan-button compact inline-errors @scan="handleScan" @error="notify($event, true)" />
       <VehicleLoadSummary :summary="flow.summary" />
-      <view class="pair-count">待装载 {{ completeCount }} 对<text v-if="pending"> · 1 对待补充箱子</text></view>
+      <view class="pair-count">
+        <text>本次待装 {{ completeCount }} 箱</text><text>板件 {{ pendingSummary.materialQuantity }}</text><text>订单 {{ pendingSummary.orderCount }}</text>
+      </view>
       <view v-if="busy" class="processing" role="status">处理中…</view>
     </view>
     <scroll-view class="material-list" :scroll-y="pairs.length > 0" :show-scrollbar="true">
@@ -96,7 +98,8 @@ button:focus-visible { outline: 2px solid #0d9496; outline-offset: 2px; }
 .footer { flex-shrink: 0; display: grid; grid-template-columns: 1fr 1.35fr; gap: 10rpx; padding: 14rpx 20rpx calc(14rpx + env(safe-area-inset-bottom)); }
 .primary { color: white; background: #0d9496; border-color: #0d9496; }
 
-.pair-count { padding-top: 14rpx; font-size: 26rpx; color: #748d93; }
+.pair-count { display: flex; flex-wrap: wrap; gap: 6rpx 24rpx; padding-top: 14rpx; font-size: 26rpx; font-weight: 600; color: #254b54; }
+.pair-count text { white-space: nowrap; }
 .pair-list { display: flex; flex-direction: column; gap: 14rpx; }
 .heading-actions { display: flex; align-items: center; gap: 8rpx; }
 .delete { height: 56rpx; width: 56rpx; padding: 0; flex-shrink: 0; border: 0; display: flex; justify-content: center; align-items: center; }

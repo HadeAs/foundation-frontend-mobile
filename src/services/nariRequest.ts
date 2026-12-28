@@ -5,12 +5,18 @@ import { getRequestBaseUrl } from './environment';
 const prefix = '/api/v1/business/nari-logistics';
 
 export class ApiRequestError extends Error {
-  constructor(message: string, public readonly statusCode: number, public readonly data?: unknown, public readonly traceId?: string) { super(message); }
+  constructor(message: string, public readonly statusCode: number, public readonly data?: unknown,
+    public readonly traceId?: string, public readonly responseBody?: unknown) { super(message); }
 }
 
-export function request<T>(path: string, method: 'GET' | 'POST', data: Record<string, unknown>): Promise<T>;
+interface RequestOptions {
+  requireHttp200?: boolean;
+  validateData?: (data: unknown) => boolean;
+}
+
+export function request<T>(path: string, method: 'GET' | 'POST', data: Record<string, unknown>, options?: RequestOptions): Promise<T>;
 export function request<T>(path: string, method: 'GET' | 'POST', data: Record<string, unknown>, options: { acceptEmptyOk: true }): Promise<T | null>;
-export async function request<T>(path: string, method: 'GET' | 'POST', data: Record<string, unknown>, options?: { acceptEmptyOk: true }): Promise<T | null> {
+export async function request<T>(path: string, method: 'GET' | 'POST', data: Record<string, unknown>, options?: RequestOptions & { acceptEmptyOk?: true }): Promise<T | null> {
   const token = getAccessToken();
   if (!token) throw new Error('登录已失效，请重新登录');
   const baseUrl = getRequestBaseUrl(getCurrentApiBaseUrl());
@@ -22,14 +28,16 @@ export async function request<T>(path: string, method: 'GET' | 'POST', data: Rec
       timeout: 15000,
       success(response) {
         const body = response.data as { code?: number; message?: string; traceId?: string; data?: T } | null;
-        if (response.statusCode >= 200 && response.statusCode < 300 && body?.code === 0 &&
-          (body.data != null || (options?.acceptEmptyOk && body.message === 'ok'))) {
+        const ok = options?.requireHttp200 ? response.statusCode === 200 : response.statusCode >= 200 && response.statusCode < 300;
+        if (ok && body?.code === 0 && (options?.validateData ? options.validateData(body.data)
+          : body.data != null || (options?.acceptEmptyOk && body.message === 'ok'))) {
           resolve(body.data ?? null);
         } else {
-          reject(new ApiRequestError(body?.message || (response.statusCode === 401 ? '登录已失效，请重新登录' : '请求失败，请稍后重试'), response.statusCode, body?.data, body?.traceId));
+          reject(new ApiRequestError(body?.message || (response.statusCode === 401 ? '登录已失效，请重新登录' : '请求失败，请稍后重试'),
+            response.statusCode, body?.data, body?.traceId, response.data));
         }
       },
-      fail: () => reject(new Error('网络异常，未能确认处理结果，请核实后重试'))
+      fail: () => reject(new Error(options?.requireHttp200 ? '网络异常，未能确认处理结果' : '网络异常，未能确认处理结果，请核实后重试'))
     });
   });
 }

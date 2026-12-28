@@ -60,7 +60,8 @@ it('同一料车连续录入多个库位只查一次汇总，写入成功后重�
 it('四个新增接口使用现有业务前缀、原始字符串和规定的请求体，保留错误 traceId', async () => {
   const storage = new Map<string, unknown>();
   const requests: UniNamespace.RequestOptions[] = [];
-  const results = [box('001'), { vehicleCode: '002', loadedBoxCount: 1, totalMaterialQuantity: 4, orderCount: 1 }, {}, {}];
+  const results = [box('001'), { vehicleCode: '002', loadedBoxCount: 1, totalMaterialQuantity: 4, orderCount: 1 }, {},
+    { requestId: 'r2', applicationNo: 'JK-02', sapDocumentNos: ['SAP-02'] }];
   vi.stubGlobal('uni', { getStorageSync: (key: string) => storage.get(key) ?? '', setStorageSync: (key: string, value: unknown) => storage.set(key, value),
     request: (input: UniNamespace.RequestOptions) => {
       requests.push(input);

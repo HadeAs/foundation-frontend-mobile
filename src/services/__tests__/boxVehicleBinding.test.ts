@@ -17,8 +17,9 @@ function box(code: string) { return { boxCode: code, displayName: `料箱 ${code
 function vehicle(bound = false): DirectVehicleBindings {
   return { vehicle: { ...cart }, bindings: bound ? [{ bindingId: '9007199254741001', bindingVersion: 1, box: box('BOX-OLD') }] : [], bindingCount: bound ? 1 : 0 };
 }
-function candidate(code = 'BOX-NEW', rebind = false): DirectBoxCandidate {
-  return { vehicle: { ...cart }, box: box(code), currentBinding: rebind ? { bindingId: '9007199254741002', bindingVersion: 3, vehicleCode: 'CAR-OTHER' } : null,
+function candidate(code = 'BOX-NEW', rebind = false, materialQuantity = 30, orderNos = ['00001234', '00001235']): DirectBoxCandidate {
+  return { vehicle: { ...cart }, box: { ...box(code), materialQuantity, orderNos },
+    currentBinding: rebind ? { bindingId: '9007199254741002', bindingVersion: 3, vehicleCode: 'CAR-OTHER' } : null,
     currentVehicle: rebind ? { vehicleCode: 'CAR-OTHER', displayName: '其他料车', version: 4 } : null,
     requiresRebindConfirmation: rebind, eligibility: { allowed: true } };
 }
@@ -41,6 +42,40 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('box vehicle direct binding', () => {
+  it('仅汇总本次待绑箱，板件累加，订单跨箱去重，换绑确认、移除及清空实时重算', async () => {
+    const flow = await ready(true); flow.keepBindings();
+    const query = vi.spyOn(api, 'getBox')
+      .mockResolvedValueOnce(candidate('BOX-A', false, 30, ['00001234', '00001235', '00001235']))
+      .mockResolvedValueOnce(candidate('BOX-B', false, 8, [' 00001235 ', '1234', '  ']))
+      .mockResolvedValueOnce(candidate('BOX-EMPTY', false, 0, []))
+      .mockResolvedValue(candidate('BOX-OTHER', true, 2, ['00001235', '00001236']));
+    const counts = () => [flow.pending.value.length, flow.pendingSummary.value.materialQuantity, flow.pendingSummary.value.orderCount];
+    expect(counts()).toEqual([0, 0, 0]);
+    await flow.scan('BOX-OLD'); await flow.scan('BOX-A'); await flow.scan(' BOX-A ');
+    expect(query).toHaveBeenCalledOnce();
+    expect(counts()).toEqual([1, 30, 2]);
+    await flow.scan('BOX-B'); await flow.scan('BOX-EMPTY');
+    expect(counts()).toEqual([3, 38, 3]);
+    await flow.scan('BOX-OTHER'); expect(counts()).toEqual([3, 38, 3]);
+    flow.chooseRebind(false); expect(counts()).toEqual([3, 38, 3]);
+    await flow.scan('BOX-OTHER'); flow.chooseRebind(true);
+    expect(counts()).toEqual([4, 40, 4]);
+    flow.remove('BOX-A'); expect(counts()).toEqual([3, 10, 3]);
+    flow.remove('BOX-B'); expect(counts()).toEqual([2, 2, 2]);
+    flow.remove('BOX-OTHER'); expect(counts()).toEqual([1, 0, 0]);
+    flow.clear(); expect(counts()).toEqual([0, 0, 0]);
+  });
+  it.each([{ materialQuantity: undefined }, { materialQuantity: -1 }, { materialQuantity: 1.5 }, { materialQuantity: 2147483648 },
+    { orderNos: undefined }, { orderNos: '001' }, { orderNos: [1] }])('待绑箱统计字段异常时不加入列表 %j', async invalid => {
+    const flow = await ready();
+    const data = candidate();
+    Object.assign(data.box, invalid);
+    vi.spyOn(api, 'getBox').mockResolvedValue(data);
+    await flow.scan('BOX-NEW');
+    expect(flow.notice.value?.text).toContain('料箱板件数量或订单信息不完整');
+    expect(flow.pending.value).toHaveLength(0);
+    expect(flow.canSubmit.value).toBe(false);
+  });
   it('shows existing boxes only after No and submits pending boxes only', async () => {
     const flow = await ready(true);
     expect(flow.vehicle.value).toBeNull(); expect(flow.review.value?.bindingCount).toBe(1);
@@ -140,8 +175,9 @@ describe('box vehicle direct binding', () => {
     expect(flow.vehicle.value).toBeNull(); expect(flow.notice.value).toBeNull(); flow = useBoxVehicleBinding(); flow.resume(); expect(flow.canSubmit.value).toBe(false);
   });
   it('enforces batch size without truncating existing bound rows', async () => {
-    const flow = await ready(); const item = candidate();
-    flow.pending.value = Array.from({ length: 1000 }, (_, index) => ({ ...item, box: box(`BOX-${index}`) }));
+    const flow = await ready();
+    flow.pending.value = Array.from({ length: 1000 }, (_, index) => candidate(`BOX-${index}`));
+    expect(flow.pendingSummary.value).toEqual({ materialQuantity: 30000, orderCount: 2 });
     const query = vi.spyOn(api, 'getBox'); await flow.scan('BOX-OVER'); expect(query).not.toHaveBeenCalled();
     expect(flow.notice.value?.text).toContain('1000'); flow.pending.value.push(candidate('BOX-OVER'));
     const bind = vi.spyOn(api, 'bind'); await flow.submit(); expect(bind).not.toHaveBeenCalled();
@@ -171,8 +207,11 @@ describe('box vehicle direct binding', () => {
       expect(wrapper.get('[role="dialog"]').text()).toContain('CAR-OTHER'); await wrapper.findAll('.modal-actions button')[1].trigger('tap');
       expect(bind).not.toHaveBeenCalled(); expect(wrapper.findAll('.box-row')).toHaveLength(2);
       expect(wrapper.text()).not.toContain('待换绑'); expect(wrapper.text()).not.toContain('CAR-OTHER');
-      expect(wrapper.get('.list-heading').text()).toContain('本次待绑定 1 箱');
+      const heading = () => wrapper.findAll('.pending-summary text').map(item => item.text());
+      expect(wrapper.get('.list-heading').text()).toContain('已绑定 1 箱');
+      expect(heading()).toEqual(['本次待绑 1 箱', '板件 30', '订单 2']);
       await wrapper.get('.delete').trigger('tap'); expect(wrapper.findAll('.box-row')).toHaveLength(1);
+      expect(heading()).toEqual(['本次待绑 0 箱', '板件 0', '订单 0']);
       expect(wrapper.findAll('.footer button')[1].attributes('disabled')).toBeDefined();
       await wrapper.findAll('.footer button')[0].trigger('tap'); expect(wrapper.find('.vehicle-card').exists()).toBe(false);
     } finally { wrapper.unmount(); }
