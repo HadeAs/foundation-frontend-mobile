@@ -169,13 +169,13 @@ it('清单选定申请后用原扫码查固定明细，核对物料再按申请�
   const vehicle = { ...detail, object: application.object, boxes: [...detail.boxes, { boxCode: 'BOX-2', version: 2, materialQuantity: 3,
     materials: [{ lineType: 'QUANTITY' as const, orderNo: 'SO-02', materialCode: 'MAT-02', quantity: 3 }] }], totalMaterialQuantity: 4 };
   const query = vi.spyOn(receivingApi, 'scanApplication').mockResolvedValue({
-    scanCode: 'BOX-1', applicationId: application.applicationId, applicationNo: application.applicationNo, version: 9, allowed: true,
-    pendingBoxDetailIds: ['702', '701'], pendingBoxCount: 2, pendingMaterialQuantity: 4, totalBoxCount: 2, totalMaterialQuantity: 4,
+    object: detail.object, task: detail.task,
+    pendingBoxDetailIds: ['702', '701'], pendingBoxCount: 2, pendingMaterialQuantity: 4, totalMaterialQuantity: 4,
     boxes: vehicle.boxes.map((box, index) => ({ ...box, status: 'PENDING', warehouseRecordBoxId: String(701 + index) }))
   });
   const materials = vi.spyOn(receivingApi, 'getMaterials');
-  const confirm = vi.spyOn(receivingApi, 'confirmApplication').mockImplementation(async input => ({ applicationId: application.applicationId,
-    requestId: input.requestId, object: { containerType: 'BOX', containerCode: input.scanCode }, version: 10, affectedCount: 2, processedTime: time }));
+  const confirm = vi.spyOn(receivingApi, 'confirm').mockImplementation(async input => ({ applicationId: application.applicationId,
+    requestId: input.requestId, object: input.object, version: 10, affectedCount: 2, processedTime: time }));
   const navigateTo = vi.fn();
   vi.stubGlobal('uni', { ...uni, navigateTo });
   const slot = { template: '<div><slot /></div>' };
@@ -220,22 +220,56 @@ it('清单选定申请后用原扫码查固定明细，核对物料再按申请�
   expect(confirm).not.toHaveBeenCalled();
   await page.get('.footer .primary').trigger('tap'); await flushPromises();
   expect(confirm.mock.calls[0][0]).toEqual({ requestId: expect.any(String), applicationId: application.applicationId,
-    version: 9, scanCode: 'BOX-1', pendingBoxDetailIds: ['702', '701'] });
+    version: 9, object: { containerType: 'BOX', containerCode: 'BOX-1' }, pendingBoxDetailIds: ['702', '701'] });
   expect(page.text()).toContain('接收完成');
   page.unmount();
 });
+it('扫车匹配多单时在当前页选一单，核对车外料箱，按当前车码提交完整待收集', async () => {
+  const object = { containerType: 'VEHICLE' as const, containerCode: 'LC03', version: 41 };
+  const choices = [{ applicationId: '11', applicationNo: 'JK-11' }, { applicationId: '12', applicationNo: 'JK-12' }];
+  const options = { object, boxes: [], totalMaterialQuantity: 0, applicationChoices: choices };
+  const scan = vi.spyOn(receivingApi, 'scanApplication').mockResolvedValueOnce(options).mockResolvedValueOnce(options)
+    .mockResolvedValueOnce({ object, task: { ...receiving().task!, taskId: undefined, taskNo: undefined, ...choices[1], version: 6 },
+      boxes: [{ ...receiving().boxes[0], status: 'PENDING', warehouseRecordBoxId: '9007199254741001' }],
+      pendingBoxDetailIds: ['9007199254741001'], pendingBoxCount: 1, pendingMaterialQuantity: 1, totalMaterialQuantity: 1 });
+  const confirm = vi.spyOn(receivingApi, 'confirm').mockImplementation(async input => ({
+    requestId: input.requestId, applicationId: '12', object: input.object, version: 7, affectedCount: 1, processedTime: time
+  }));
+  const wrapper = mount(ReceivingPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
+  try {
+    hooks.show.forEach(fn => fn());
+    wrapper.getComponent(ScanInput).vm.$emit('scan', 'LC03'); await flushPromises();
+    const modal = wrapper.get('[aria-label="选择缴库申请"]');
+    expect(modal.text()).toContain('JK-11'); expect(modal.text()).toContain('JK-12');
+    expect(wrapper.get('.footer .primary').attributes('disabled')).toBeDefined();
+    await modal.get('button:last-child:not(.choice)').trigger('tap'); await flushPromises();
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    wrapper.getComponent(ScanInput).vm.$emit('scan', 'LC03'); await flushPromises();
+    await wrapper.findAll('.choice')[1].trigger('tap'); await flushPromises();
+    expect(scan).toHaveBeenLastCalledWith('LC03', '12'); expect(confirm).not.toHaveBeenCalled();
+    expect(wrapper.get('.object-card').text()).toContain('扫描车码LC03');
+    expect(wrapper.text()).toContain('车外料箱'); expect(wrapper.text()).not.toContain('已扫');
+    await wrapper.get('.footer .primary').trigger('tap'); await flushPromises();
+    expect(confirm.mock.calls[0][0]).toEqual({ requestId: expect.any(String), object: { containerType: 'VEHICLE', containerCode: 'LC03' },
+      applicationId: '12', version: 6, pendingBoxDetailIds: ['9007199254741001'] });
+    expect(wrapper.text()).toContain('是否解绑车与位置关系');
+  } finally { wrapper.unmount(); }
+});
+
 it('无车多箱只收余箱，冲突后重新核对，结果未明时只重试原整单请求', async () => {
   const applicationId = '1901';
   const statuses = ['RECEIVED', 'PENDING', 'PENDING', 'NOT_SHELVED'] as const;
   const scan = vi.spyOn(receivingApi, 'scanApplication').mockResolvedValue({
-    scanCode: 'BOX-2', applicationId, applicationNo: 'JK-1901', version: 7, allowed: true,
-    pendingBoxDetailIds: ['11', '12'], pendingBoxCount: 2, pendingMaterialQuantity: 2, totalBoxCount: 4, totalMaterialQuantity: 4,
-    boxes: statuses.map((status, index) => ({ warehouseRecordBoxId: String(index + 10), boxCode: 'BOX-' + (index + 1), status, materialQuantity: 1,
+    object: { containerType: 'BOX', containerCode: 'BOX-2', version: 5 },
+    task: { ...receiving().task!, taskId: undefined, taskNo: undefined, applicationId, applicationNo: 'JK-1901', version: 7,
+      status: 'PARTIAL', totalBoxCount: 4, receivedBoxCount: 1 },
+    pendingBoxDetailIds: ['11', '12'], pendingBoxCount: 2, pendingMaterialQuantity: 2, totalMaterialQuantity: 4,
+    boxes: statuses.map((status, index) => ({ version: 5, warehouseRecordBoxId: String(index + 10), boxCode: 'BOX-' + (index + 1), status, materialQuantity: 1,
       materials: [{ lineType: 'PANEL', panelCode: 'P-' + index, materialCode: 'MAT', orderNo: 'SO', quantity: 1 }] }))
   });
-  const confirm = vi.spyOn(receivingApi, 'confirmApplication').mockRejectedValueOnce(new ApiRequestError('范围变化', 409))
+  const confirm = vi.spyOn(receivingApi, 'confirm').mockRejectedValueOnce(new ApiRequestError('范围变化', 409))
     .mockRejectedValueOnce(new ApiRequestError('待核实', 503)).mockImplementation(async input => ({
-      applicationId, requestId: input.requestId, object: { containerType: 'BOX', containerCode: input.scanCode },
+      applicationId, requestId: input.requestId, object: input.object,
       version: input.version + 1, affectedCount: 2, processedTime: time
     }));
   const wrapper = mount(ReceivingPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
@@ -246,9 +280,12 @@ it('无车多箱只收余箱，冲突后重新核对，结果未明时只重试�
     expect(wrapper.text()).toContain('已接收'); expect(wrapper.text()).toContain('不予上架');
     expect(wrapper.get('.footer .primary').text()).toBe('确认接收（2 箱）');
     await wrapper.get('.footer .primary').trigger('tap'); await flushPromises();
-    expect(wrapper.get('.footer .primary').attributes('disabled')).toBeDefined();
-    await wrapper.get('.empty button').trigger('tap'); await flushPromises();
+    await wrapper.get('.recheck').trigger('tap'); await flushPromises();
     expect(scan).toHaveBeenLastCalledWith('BOX-2', applicationId); expect(confirm).toHaveBeenCalledOnce();
+    expect(wrapper.get('[aria-label="核实原接收请求"]').text()).toContain('待接收 2 箱');
+    await wrapper.get('.modal-actions .danger').trigger('tap'); await flushPromises();
+    expect(wrapper.get('.footer .primary').attributes('disabled')).toBeDefined();
+    wrapper.getComponent(ScanInput).vm.$emit('scan', 'BOX-2'); await flushPromises();
     await wrapper.get('.footer .primary').trigger('tap'); await flushPromises();
     expect(wrapper.get('.pending-submission').text()).toContain('本次接收 2 箱');
     expect(wrapper.get('.footer .primary').text()).toBe('重试接收');
@@ -258,7 +295,7 @@ it('无车多箱只收余箱，冲突后重新核对，结果未明时只重试�
   } finally { wrapper.unmount(); }
 });
 describe('WMS cleanup version refresh', () => {
-  beforeEach(() => { vi.spyOn(receivingApi, 'scanApplication').mockRejectedValue(new ApiRequestError('无申请', 404)); });
+  beforeEach(() => { vi.spyOn(receivingApi, 'scanApplication').mockResolvedValue({ object: receiving().object, boxes: [], totalMaterialQuantity: 0 }); });
   it('does not consider a newer received task proof that an uncertain cleanup was rolled back', async () => {
     const fresh = receiving(99); Object.assign(fresh.task!, { status: 'RECEIVED', statusName: '已接收', receivedBoxCount: 1 });
     vi.spyOn(receivingApi, 'query').mockResolvedValueOnce(receiving()).mockResolvedValue(fresh);
@@ -314,13 +351,13 @@ it.each(['shipping', 'application', 'cleanup', 'receiving'] as const)('restores 
   let send;
   if (kind === 'cleanup') {
     page = ReceivingPage;
-    vi.spyOn(receivingApi, 'scanApplication').mockRejectedValue(new ApiRequestError('无申请', 404));
+    vi.spyOn(receivingApi, 'scanApplication').mockResolvedValue({ object: receiving().object, boxes: [], totalMaterialQuantity: 0 });
     vi.spyOn(receivingApi, 'query').mockResolvedValue(receiving());
     send = vi.spyOn(receivingApi, 'clearWms').mockRejectedValue(new ApiRequestError('待核实', 503));
     const flow = useReceiving(); await flow.scan('BOX-1'); flow.askClearWms(); await flow.submit(true); flow.pause();
   } else if (kind === 'receiving') {
     page = ReceivingPage;
-    vi.spyOn(receivingApi, 'scanApplication').mockRejectedValue(new ApiRequestError('无申请', 404));
+    vi.spyOn(receivingApi, 'scanApplication').mockResolvedValue({ object: receiving().object, boxes: [], totalMaterialQuantity: 0 });
     vi.spyOn(receivingApi, 'query').mockResolvedValue(receiving());
     send = vi.spyOn(receivingApi, 'confirm').mockRejectedValue(new ApiRequestError('待核实', 503));
     const flow = useReceiving(); await flow.scan('BOX-1'); await flow.submit(); flow.pause();

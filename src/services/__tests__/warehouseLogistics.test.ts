@@ -14,7 +14,7 @@ import { logisticsCancellationApi } from '../logisticsCancellation';
 import { panelPackingApi } from '../panelPacking';
 
 const hooks = vi.hoisted(() => ({ show: [] as (() => void)[] }));
-vi.mock('@dcloudio/uni-app', () => ({ onLoad: vi.fn(), onShow: (callback: () => void) => hooks.show.push(callback), onHide: () => {} }));
+vi.mock('@dcloudio/uni-app', () => ({ onLoad: vi.fn(), onBackPress: vi.fn(), onShow: (callback: () => void) => hooks.show.push(callback), onHide: () => {} }));
 const storage = new Map<string, unknown>();
 const network = vi.fn(testRequest);
 async function finish<T>(promise: Promise<T>): Promise<T> { await vi.runAllTimersAsync(); return promise; }
@@ -64,10 +64,16 @@ describe('warehouse logistics initiation', () => {
     await finish(logisticsCancellationApi.cancel(tasks.records[0].taskId, { requestId: requestId(), version: tasks.records[0].version }));
     expect((await finish(api.getOptions('CAR-WH-NORMAL'))).totalMaterialQuantity).toBe(7);
   });
-  it('only accepts a verified location on first scan and never treats a failed lookup as an empty location', async () => {
+  it('accepts a bound vehicle or verified site first and never treats a failed lookup as an empty location', async () => {
     const flow = useWarehouseLogistics();
     const getOptions = vi.spyOn(api, 'getOptions');
-    for (const code of ['CAR-WH-NORMAL', 'BOX-WH-SINGLE', 'KW-WH-BOX']) {
+    await finish(flow.scan('CAR-WH-NORMAL'));
+    expect(flow.origin.value?.locationCode).toBe('KW-WH-NORMAL');
+    expect(flow.scanType.value).toBe('VEHICLE');
+    expect(flow.scanCode.value).toBe('CAR-WH-NORMAL');
+    expect(flow.canSubmit.value).toBe(true);
+    flow.clear();
+    for (const code of ['BOX-WH-SINGLE', 'KW-WH-BOX']) {
       await finish(flow.scan(code));
       expect(flow.origin.value).toBeNull(); expect(flow.canSubmit.value).toBe(false);
       expect(flow.notice.value?.error).toBe(true);
@@ -176,13 +182,16 @@ describe('warehouse logistics initiation', () => {
       await modal.find('button').trigger('tap'); expect(wrapper.find('.choice').text()).toContain('2号入库接驳台');
       const transport = vi.spyOn(mock, 'resolveMockRequest');
       window.dispatchEvent(new CustomEvent('pda-scan', { detail: { value: 'CAR-WH-SINGLE' } })); await vi.advanceTimersByTimeAsync(500);
+      expect(wrapper.get('.dialog').text()).toContain('是否更换料车');
+      expect(wrapper.get('.object-card').text()).toContain('CAR-WH-NORMAL');
+      await wrapper.get('.dialog .primary').trigger('tap');
       expect(wrapper.get('.object-card').text()).toContain('CAR-WH-SINGLE');
       expect(wrapper.get('.object-card').text()).toContain('3 件');
       expect(wrapper.get('.choice').text()).toContain('2号入库接驳台');
       expect(wrapper.get('.box-row').text()).toContain('BOX-WH-SINGLE-001');
       expect(wrapper.text()).not.toContain('BOX-WH-NORMAL');
       expect(transport.mock.calls.map(([item]) => item.url.split('/nari-logistics/')[1])).toEqual([
-        'warehouse-logistics/options'
+        'locations/container-candidates', 'warehouse-logistics/options'
       ]);
       await wrapper.get('.box-row').trigger('tap'); await vi.advanceTimersByTimeAsync(500);
       expect(wrapper.get('.detail-modal').text()).toContain('MU-BOX-WH-SINGLE-001-1');

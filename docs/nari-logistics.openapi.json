@@ -1,35 +1,34 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "南瑞物流 · 基座、PC、PDA 与第三方接口（全量）",
+    "title": "南瑞物流 · 基座、PC、PDA 与第三方接口（完整候选）",
     "version": "2.0.1",
-    "description": "本系统 396 项运行接口及 6 项第三方出站契约。板件扫码确认转箱、缴库接收扫一箱带出整单已发布后端，独立前端待联调。沿用既有整合版 operationId，名称差异见 x-runtime-operation-id。",
-    "x-build-time": "2026-12-28T08:32:21.757478+00:00",
-    "x-design-revision": "2026-12-28.pdapair.1",
-    "x-foundation-head": "b177be32969dfcd6b741d2568c3f3da9333fc65e",
+    "description": "包含 394 项本系统运行接口和 6 项第三方出站契约。PDA 缴库接收在原 tasks 和 confirm 接口统一扫车、扫箱。保留板件转箱、缴库发起与普通物流任务的空起点预览和建单自动绑定。",
+    "x-build-time": "2026-12-28T09:34:49.730594+00:00",
+    "x-design-revision": "2026-12-28.shipping.1",
+    "x-foundation-head": "e207e2dc53e860d47849d9826e0c491db8151393",
     "x-source-worktree-dirty": true,
     "x-current-runtime": {
-      "source": "生产发布同源隔离集成测试采集 frontend-runtime，生产 JAR 校验一致，未逐项调用生产接口。",
+      "source": "本地源码 e207e2d 加未提交发货回执调整，未发布生产。",
       "mysql": "8.4",
       "foundation": "V18",
       "business": "V106",
       "pairedApplicationImage": false,
       "productionReverified": false,
-      "previousRevision": "2026-12-28.receiving.1",
-      "backendImage": "foundation-backend:2.0.1-b177be32969d-pdapair-91f07ded63bb"
+      "previousRevision": "2026-12-28.receiving.2"
     },
     "x-contract-checkpoints": {
-      "requirements": "用户已确认空起点预览、补扫及重扫料车后重新筛选、楼层与功能区联动，后端在确认建单的同一事务处理绑定或换绑。既有未变更范围沿用历史确认记录。 已确认 PDA 扫码绑箱可在目标箱确认转移其他箱的单件板件。 已确认缴库接收扫一箱带出同一缴库申请全部箱。",
+      "requirements": "用户已确认空起点预览、补扫及重扫料车后重新筛选、楼层与功能区联动，后端在确认建单的同一事务处理绑定或换绑。既有未变更范围沿用历史确认记录。 已确认 PDA 扫码绑箱可在目标箱确认转移其他箱的单件板件。 已确认缴库接收在原接口统一扫车、扫箱，按一张申请确认。 已确认仅放开未绑位置料车的发货回执标志，已有位置无需重扫。",
       "review": "本次增量待联合评审和现场验收。",
       "freeze": "增量未冻结，保留既有冻结范围。"
     },
     "x-operation-counts": {
       "foundation": 135,
       "nariCrud": 168,
-      "nariBusiness": 93,
-      "foundationHosted": 396,
+      "nariBusiness": 91,
+      "foundationHosted": 394,
       "vendorOutbound": 6,
-      "total": 402
+      "total": 400
     },
     "x-nullable-reference-normalization": [
       "nariVehicleDirectBindingsBind_DirectBoxBatchBindRequestItemsItem.expectedBinding",
@@ -19064,7 +19063,7 @@
         },
         "x-behavior-revision": "2026-10-29.2",
         "x-pda-generated-input": true,
-        "description": "### 当前编号规则（2026-11-17，用户已确认）\n新建单据由后端读取 nari.numbering.shipping-rule 独立每日取号，格式 FHDyyyyMMdd-000001。原有编号及原requestId回放保留，不重新取号；缺少本项配置时拒绝，不回退旧共享规则。前端不提交规则编码。以下历史编号配置说明由本节替代，其他业务与防重约定保持。\n\n2026-10-29.2用户确认：库房发货同箱允许多个L单及不同物料、批次、订单；按实际逐板明细返回和重建，不要求箱级三项同质。箱级每项摘要仅在该属性全箱唯一时填写，多值置空，数量按去重后的实际板件计算。原始WMS三列快照保留全部L单及重复行，清理前仍复核原始多重集。相同板件跨箱或不同lCode的来源冲突、坏码、版本变化或业务保护冲突继续拒绝。2026-12-28 起以 WMS 本次逐码分拣为准。查询检查原箱保护并提示箱号和数量，提交复核后仅迁移命中板件，保留原箱其余明细和绑定历史。查询不写入／不清理；本轮仅源码及隔离测试，未对真实WMS执行提交或清理。\n\n2026-10-19核对：没有按原发货UUID查询处理状态／执行人工恢复的PDA接口。对象查询展示当前箱范围和WMS来源，不能作为原发货请求的终态证明。后台未决巡检只读，不解锁、不补发、不制造成功。\nLES换绑成功后WMS明确未写入或回滚：内部FAILED；原UUID＋完整原请求（包括旧version）仅重试原WMS清理，复核LES范围和原始远端多重集，不重新换绑。来源变更整批不删，保留LES重建和保护，原请求不采用新的WMS内容，缺少人工解决入口。\n远端提交未知或本地结果保存中断可能保持UNKNOWN／SENDING，禁止重删；成功且本地结果持久化后才返回／回放原发货回执，才可按canCreateLogisticsTask决定后续独立建运输任务。\n目前未配置南瑞业务回执的自动过期清理，不等于承诺永久可重放；归档、删除、缺失或损坏没有自动恢复／过期解锁协议。不得因等候时长、404或普通对象查询换新UUID。重放保留期限及人工核实完成后如何恢复原回执仍待设计，不借用基座异步文件保留天数。\n远端在同一事务复核原箱码＋lCode＋板件码完整多重集（保留重复次数），再对mes_material_records按boxCode整批DELETE，无status／lCode删除条件，不表述为仅删当前物流申请。\n\n既有正常流程及校验：\n当前实现（2026-10-15.4）：正常提交已实现，UNKNOWN／中断和来源变更的人工核查恢复待补，因此标PARTIAL。复核scanType／scanCode对应对象、最新容器version及完整箱范围，从mes_material_records按箱码读取真实板件与lCode；先完整校验，后在短LES事务关闭所选箱旧有效关系并保留历史，按实际逐码重建、更新摘要及箱／父车聚合版本。同厂原箱的有效逐码关系在保护校验通过后自动关闭并留史，按 WMS 分拣重建。原箱其他板件、箱车关系及实物状态保留，WMS 清理范围不扩大。\n\n本地内容与发送依据提交后，独立WMS事务锁定并复核箱码＋lCode＋板件码的完整原始多重集，按DELETE FROM mes_material_records WHERE boxCode=?整批删除，不加status。目标须InnoDB且允许读取引擎元数据。若读取后来源变化，整批不删并保留LES重建结果等待核查。\n\n明确清理失败时保留原requestId及完整原请求（包括旧version）重试，仅补做清理，不重新取号、换绑或使用新WMS内容；不可用新requestId重做。SENDING／UNKNOWN阻止重删，人工恢复入口待补。成功同请求回放原回执；本地结果保存失败可停SENDING，也不能自动重删。WMS清理未明确完成期间，相关箱／父车及结构配置受保护。\n\nshippingNo复用基座操作编码规则；本接口不创建物流任务。成功后仅有可信斯坦德停车起点的料车canCreateLogisticsTask=true，可带shippingNo走既有物流创建接口；该接口复核发料成功及固定聚合版本，仍只建QUEUED，不代表调度已受理。箱场景后续人工绑车及独立运输继续使用原功能。\n\n全部约定步骤成功才200/code=0。503可能已经完成LES重建，不能当成整体回滚；前端保留原请求用于安全重试。运行接口只检查登录；本次未联合冻结／部署或现场联调。\n\n编号边界（2026-10-20.1）：shippingNo 是业务单据编号，仍由后端读取 nari.numbering.operation-rule 对应的启用规则生成；前端不提交编码规则。此参数不再用于普通操作回执。"
+        "description": "### 当前编号规则（2026-11-17，用户已确认）\n新建单据由后端读取 nari.numbering.shipping-rule 独立每日取号，格式 FHDyyyyMMdd-000001。原有编号及原requestId回放保留，不重新取号；缺少本项配置时拒绝，不回退旧共享规则。前端不提交规则编码。以下历史编号配置说明由本节替代，其他业务与防重约定保持。\n\n2026-10-29.2用户确认：库房发货同箱允许多个L单及不同物料、批次、订单；按实际逐板明细返回和重建，不要求箱级三项同质。箱级每项摘要仅在该属性全箱唯一时填写，多值置空，数量按去重后的实际板件计算。原始WMS三列快照保留全部L单及重复行，清理前仍复核原始多重集。相同板件跨箱或不同lCode的来源冲突、坏码、版本变化或业务保护冲突继续拒绝。2026-12-28 起以 WMS 本次逐码分拣为准。查询检查原箱保护并提示箱号和数量，提交复核后仅迁移命中板件，保留原箱其余明细和绑定历史。查询不写入／不清理；本轮仅源码及隔离测试，未对真实WMS执行提交或清理。\n\n2026-10-19核对：没有按原发货UUID查询处理状态／执行人工恢复的PDA接口。对象查询展示当前箱范围和WMS来源，不能作为原发货请求的终态证明。后台未决巡检只读，不解锁、不补发、不制造成功。\nLES换绑成功后WMS明确未写入或回滚：内部FAILED；原UUID＋完整原请求（包括旧version）仅重试原WMS清理，复核LES范围和原始远端多重集，不重新换绑。来源变更整批不删，保留LES重建和保护，原请求不采用新的WMS内容，缺少人工解决入口。\n远端提交未知或本地结果保存中断可能保持UNKNOWN／SENDING，禁止重删；成功且本地结果持久化后才返回／回放原发货回执，才可按canCreateLogisticsTask决定后续独立建运输任务。\n目前未配置南瑞业务回执的自动过期清理，不等于承诺永久可重放；归档、删除、缺失或损坏没有自动恢复／过期解锁协议。不得因等候时长、404或普通对象查询换新UUID。重放保留期限及人工核实完成后如何恢复原回执仍待设计，不借用基座异步文件保留天数。\n远端在同一事务复核原箱码＋lCode＋板件码完整多重集（保留重复次数），再对mes_material_records按boxCode整批DELETE，无status／lCode删除条件，不表述为仅删当前物流申请。\n\n既有正常流程及校验：\n当前实现（2026-10-15.4）：正常提交已实现，UNKNOWN／中断和来源变更的人工核查恢复待补，因此标PARTIAL。复核scanType／scanCode对应对象、最新容器version及完整箱范围，从mes_material_records按箱码读取真实板件与lCode；先完整校验，后在短LES事务关闭所选箱旧有效关系并保留历史，按实际逐码重建、更新摘要及箱／父车聚合版本。同厂原箱的有效逐码关系在保护校验通过后自动关闭并留史，按 WMS 分拣重建。原箱其他板件、箱车关系及实物状态保留，WMS 清理范围不扩大。\n\n本地内容与发送依据提交后，独立WMS事务锁定并复核箱码＋lCode＋板件码的完整原始多重集，按DELETE FROM mes_material_records WHERE boxCode=?整批删除，不加status。目标须InnoDB且允许读取引擎元数据。若读取后来源变化，整批不删并保留LES重建结果等待核查。\n\n明确清理失败时保留原requestId及完整原请求（包括旧version）重试，仅补做清理，不重新取号、换绑或使用新WMS内容；不可用新requestId重做。SENDING／UNKNOWN阻止重删，人工恢复入口待补。成功同请求回放原回执；本地结果保存失败可停SENDING，也不能自动重删。WMS清理未明确完成期间，相关箱／父车及结构配置受保护。\n\nshippingNo复用基座操作编码规则；本接口不创建物流任务。canCreateLogisticsTask 本次行为调整待上线。成品发货成功后，未绑定位置的料车也返回 true，进入物流页后补扫起点。已绑定可信斯坦德停车点的料车沿用原位置，无需重扫。其他已绑定情形保持原判断，单箱返回 false。该标志只表示可进入物流发起流程，建单时仍校验位置、车辆与发货凭据。仍可带shippingNo走既有物流创建接口；该接口复核发料成功及固定聚合版本，仍只建QUEUED，不代表调度已受理。箱场景后续人工绑车及独立运输继续使用原功能。\n\n全部约定步骤成功才200/code=0。503可能已经完成LES重建，不能当成整体回滚；前端保留原请求用于安全重试。运行接口只检查登录；本次未联合冻结／部署或现场联调。\n\n编号边界（2026-10-20.1）：shippingNo 是业务单据编号，仍由后端读取 nari.numbering.operation-rule 对应的启用规则生成；前端不提交编码规则。此参数不再用于普通操作回执。"
       }
     },
     "/api/v1/business/nari-logistics/receiving/not-shelving": {
@@ -19216,13 +19215,26 @@
         "tags": [
           "二、库房作业 / 物料接收"
         ],
-        "summary": "确认物料接收",
+        "summary": "确认物料接收（含缴库整单）",
         "operationId": "nari_receiving_confirm",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/nariReceivingConfirm_ReceivingConfirmRequest"
+              },
+              "example": {
+                "requestId": "8e477045-9d9a-46f0-9405-3cf7ac06fa0e",
+                "applicationId": "128",
+                "version": 2,
+                "object": {
+                  "containerType": "VEHICLE",
+                  "containerCode": "V1"
+                },
+                "pendingBoxDetailIds": [
+                  "302",
+                  "303"
+                ]
               }
             }
           },
@@ -19239,22 +19251,22 @@
               }
             }
           },
+          "400": {
+            "description": "请求格式错误或同时指定申请和送达任务。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          },
           "403": {
             "description": "缺少有效登录身份或接入授权。过滤器可直接拒绝请求，响应体不保证为 ApiResult。",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResultVoid"
                 }
               }
             }
@@ -19278,8 +19290,12 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "申请版本、待收明细、装载关系或业务保护冲突。重新查询并核对，结果待核查时保留原请求。"
           }
         },
+        "description": "整单必须携带申请 ID、申请版本、扫码对象和完整待收明细 ID 集合。禁止将同车多张单合并或按箱循环。省略 pendingBoxDetailIds 兼容旧客户端。taskId 和 applicationId 严格二选一。 后端校验本次待收范围，按原业务保护处理 WMS 和装载关系。超时保留原请求重试，成功后可另行确认车位解绑。",
         "x-runtime-operation-id": "nariReceivingConfirm",
         "x-source-path": "/draft/mobile/receiving/confirm",
         "x-source-method": "POST",
@@ -19298,15 +19314,14 @@
           "behavior": "2026-11-18接收解绑确认：3F确认接收、4F人工入库及AGV自动入库成功时，关闭本次接收箱的SLOT／DIRECT装载关系并保留历史；整车接收解除该载具与位置的绑定，单箱接收仅在父车已无剩余箱时解除父车位置。其他箱及板件绑定保留。位置解除后presenceState=UNKNOWN，不推断空闲；4F已接收箱保存公共入库地标。解绑与本地接收／入库同事务，失败一起回滚，成功重放不重复解绑；3F已持久化WMS成功后原请求只补本地。已部署，真实页面／实车待验收。"
         },
         "x-receiving-ui-handoff": {
-          "revision": "2026-11-18.receiving-ui.1",
+          "revision": "2026-12-28.receiving.2",
           "frontendScene": "WAREHOUSE_RECEIVING",
-          "sceneIsBackendParameter": false,
-          "document": "业务说明/物料接收入口复用与前端对接.md",
-          "runtimeShapeChanged": false,
-          "uiReviewStatus": "PENDING_FRONTEND_REVIEW"
+          "queryScope": "APPLICATION",
+          "selection": "applicationId",
+          "confirmation": "pendingBoxDetailIds",
+          "legacy": "省略整单参数时兼容原接收范围"
         },
-        "x-pda-generated-input": true,
-        "description": "接收成功后，前端弹窗确认车与地标解绑。箱车卸载继续在原接收事务处理。\n\n此前阶段描述\n2026-11-19已确认：单箱或整车缴库成功即进入待接收清单，允许人员直接确认，不依赖运输任务。按原成功箱范围、当前内容及版本校验；任务/预占/未知保护保持。直接入口用applicationId；显式taskId旧入口兼容。独立App须适配，尚未部署。\n\n2026-11-19用户更正：WMS mes_material_list.lCode使用已保存的SAP凭证号（SAP成功响应applicationCode / sapDocumentNos），不使用物流applicationNo/JKSQ。每个申请须有唯一可确定的凭证；多张不同凭证且无物料对应关系时，在WMS写入前拒绝，不按响应顺序猜测。versionNo及其他字段本轮不变。源码已修复，生产镜像尚未更新；用户已取消WMS验证及历史记录修改，本次仅交付源码修复。\n2026-11-19不予上架增量：成功内容已不予上架时拒绝再次接收，不调用WMS；新旧applicationId/taskId入口共用关闭范围及并发保护。"
+        "x-pda-generated-input": true
       }
     },
     "/api/v1/business/nari-logistics/receiving/confirm-vehicle-release": {
@@ -30354,7 +30369,7 @@
         "tags": [
           "二、库房作业 / 物料接收"
         ],
-        "summary": "查询对象接收任务",
+        "summary": "统一扫车或扫箱查询接收范围",
         "operationId": "nari_receiving_tasks_query",
         "parameters": [
           {
@@ -30363,7 +30378,8 @@
             "required": true,
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "车码或箱码，后端识别"
           },
           {
             "name": "taskId",
@@ -30371,7 +30387,8 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "仅旧送达流程使用"
           },
           {
             "name": "applicationId",
@@ -30379,12 +30396,35 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "指定同一对象的一张缴库申请"
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "APPLICATION"
+              ]
+            },
+            "description": "统一缴库接收固定传 APPLICATION"
           }
         ],
         "responses": {
           "500": {
             "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误或同时指定申请和送达任务。",
             "content": {
               "application/json": {
                 "schema": {
@@ -30399,16 +30439,6 @@
               "application/json": {
                 "schema": {
                   "type": "object"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResultVoid"
                 }
               }
             }
@@ -30432,8 +30462,12 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "申请版本、待收明细、装载关系或业务保护冲突。重新查询并核对，结果待核查时保留原请求。"
           }
         },
+        "description": "新版缴库接收传 scope=APPLICATION。无申请时无 task，多申请时从 applicationChoices 选一张携 applicationId 重查。单张申请返回全部原始箱及物料，确认范围以 pendingBoxDetailIds 为准。与 taskId 互斥。省略 scope 保留旧流程。 扫车可定位原整车申请及当前装载待收箱所属申请。整单可能包含车外箱，需逐箱核实实物。",
         "x-runtime-operation-id": "nariReceivingTasksQuery",
         "x-source-path": "/draft/mobile/receiving/tasks/query",
         "x-source-method": "POST",
@@ -30443,15 +30477,14 @@
         ],
         "x-receiving-timing-revision": "2026-11-18.receiving-wms.1",
         "x-receiving-ui-handoff": {
-          "revision": "2026-11-18.receiving-ui.1",
+          "revision": "2026-12-28.receiving.2",
           "frontendScene": "WAREHOUSE_RECEIVING",
-          "sceneIsBackendParameter": false,
-          "document": "业务说明/物料接收入口复用与前端对接.md",
-          "runtimeShapeChanged": false,
-          "uiReviewStatus": "PENDING_FRONTEND_REVIEW"
+          "queryScope": "APPLICATION",
+          "selection": "applicationId",
+          "confirmation": "pendingBoxDetailIds",
+          "legacy": "省略整单参数时兼容原接收范围"
         },
-        "x-pda-generated-input": true,
-        "description": "2026-11-19已确认：单箱或整车缴库成功即进入待接收清单，允许人员直接确认，不依赖运输任务。按原成功箱范围、当前内容及版本校验；任务/预占/未知保护保持。直接入口用applicationId；显式taskId旧入口兼容。独立App须适配，尚未部署。\n2026-11-19不予上架增量：同一申请/旧任务无剩余箱且全不予上架时status=NOT_SHELVED；接收与不予上架混合处理完为PROCESSED；实际全部接收仍RECEIVED。其他原状态保持。已不予上架箱eligibility=false，不能再次接收；receivedBoxCount不包含不予上架。"
+        "x-pda-generated-input": true
       }
     },
     "/api/v1/business/nari-logistics/receiving/pending-tasks": {
@@ -33320,225 +33353,7 @@
             }
           }
         },
-        "x-contract-status": "后端已发布，待独立前端联调、评审冻结与现场验收。"
-      }
-    },
-    "/api/v1/business/nari-logistics/receiving/application-scan": {
-      "get": {
-        "tags": [
-          "二、库房作业 / 物料接收"
-        ],
-        "summary": "扫任一待接收箱查看整张缴库单",
-        "description": "按缴库成功时的固定明细返回全部箱、物料、处理状态及待确认范围。无待接收申请返回404，多单时指定applicationId。",
-        "operationId": "nari_receiving_application_scan",
-        "parameters": [
-          {
-            "name": "scanCode",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "maxLength": 128,
-              "minLength": 0
-            }
-          },
-          {
-            "name": "applicationId",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "pattern": "[1-9][0-9]{0,18}"
-            }
-          }
-        ],
-        "responses": {
-          "500": {
-            "description": "Internal Server Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResultVoid"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResultVoid"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthFailure"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "缺少有效登录身份或接入授权。过滤器可直接拒绝请求，响应体不保证为 ApiResult。",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResultNariReceivingApplicationScan"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "清单、版本或占用冲突，请重新核对",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResultVoid"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "未找到对应箱或缴库申请",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResultVoid"
-                }
-              }
-            }
-          }
-        },
-        "x-contract-status": "后端已发布，待独立前端联调、评审冻结与现场验收。"
-      }
-    },
-    "/api/v1/business/nari-logistics/receiving/confirm-application": {
-      "post": {
-        "tags": [
-          "二、库房作业 / 物料接收"
-        ],
-        "summary": "确认接收同一缴库申请全部待接收箱",
-        "description": "人工核对后提交扫码返回的申请版本及完整 pendingBoxDetailIds。按明细去重防重，不重复缴库。",
-        "operationId": "nari_receiving_confirm_application",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NariReceivingApplicationConfirm"
-              },
-              "example": {
-                "requestId": "8e477045-9d9a-46f0-9405-3cf7ac06fa0e",
-                "applicationId": "128",
-                "scanCode": "B2",
-                "version": 2,
-                "pendingBoxDetailIds": [
-                  "302",
-                  "303"
-                ],
-                "remark": "已核对实物"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "500": {
-            "description": "Internal Server Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResultVoid"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResultVoid"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthFailure"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "缺少有效登录身份或接入授权。过滤器可直接拒绝请求，响应体不保证为 ApiResult。",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResultNariReceivingApplicationReceipt"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "清单、版本或占用冲突，请重新核对",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResultVoid"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "未找到对应箱或缴库申请",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResultVoid"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "外部接收暂不可用，请保留原请求",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResultVoid"
-                }
-              }
-            }
-          }
-        },
-        "x-contract-status": "后端已发布，待独立前端联调、评审冻结与现场验收。"
+        "x-contract-status": "增量候选，需求已确认，待独立前端评审、冻结与现场验收。尚未发布。"
       }
     }
   },
@@ -42240,7 +42055,8 @@
             "$ref": "#/components/schemas/nariShippingSubmit_ShippingResponseObject"
           },
           "canCreateLogisticsTask": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "成品发货成功后，未绑定位置的料车也返回 true，进入物流页后补扫起点。已绑定可信斯坦德停车点的料车沿用原位置，无需重扫。其他已绑定情形保持原判断，单箱返回 false。该标志只表示可进入物流发起流程，建单时仍校验位置、车辆与发货凭据。"
           },
           "processedTime": {
             "type": "string",
@@ -42534,7 +42350,7 @@
             "type": "string",
             "maxLength": 20,
             "minLength": 1,
-            "pattern": "^(?:^[1-9][0-9]{0,18}$)$"
+            "pattern": "^(?:(?s).*?(?:^[1-9][0-9]{0,18}$).*)$"
           },
           "version": {
             "type": "integer",
@@ -42554,7 +42370,18 @@
             "type": "string",
             "maxLength": 20,
             "minLength": 1,
-            "pattern": "^(?:^[1-9][0-9]{0,18}$)$"
+            "pattern": "^(?:(?s).*?(?:^[1-9][0-9]{0,18}$).*)$"
+          },
+          "pendingBoxDetailIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "(?s).*?(?:^[1-9][0-9]{0,18}$).*"
+            },
+            "maxItems": 2147483647,
+            "minItems": 1,
+            "description": "整单确认必传，明细 ID 字符串列表，不能删减、重复或用箱码代替。"
           }
         },
         "required": [
@@ -42570,7 +42397,7 @@
             "type": "string",
             "maxLength": 64,
             "minLength": 1,
-            "pattern": "^(?:VEHICLE|BOX)$"
+            "pattern": "^(?:\\QVEHICLE\\E|\\QBOX\\E)$"
           },
           "containerCode": {
             "type": "string",
@@ -42636,7 +42463,7 @@
             "type": "string",
             "maxLength": 20,
             "minLength": 1,
-            "pattern": "^[1-9][0-9]{0,18}$"
+            "pattern": "(?s).*?(?:^[1-9][0-9]{0,18}$).*"
           },
           "object": {
             "$ref": "#/components/schemas/nariReceivingConfirm_ReceivingOperationReceiptObject"
@@ -42651,7 +42478,7 @@
             "type": "string",
             "maxLength": 20,
             "minLength": 1,
-            "pattern": "^[1-9][0-9]{0,18}$"
+            "pattern": "(?s).*?(?:^[1-9][0-9]{0,18}$).*"
           }
         },
         "required": [
@@ -42669,7 +42496,7 @@
             "type": "string",
             "maxLength": 64,
             "minLength": 1,
-            "pattern": "^(?:VEHICLE|BOX)$"
+            "pattern": "\\QVEHICLE\\E|\\QBOX\\E"
           },
           "containerCode": {
             "type": "string",
@@ -54370,13 +54197,45 @@
               "$ref": "#/components/schemas/nariReceivingTasksQuery_ReceivingTaskResponseBoxesItem"
             },
             "maxItems": 2147483647,
-            "minItems": 0
+            "minItems": 0,
+            "description": "整单模式含已处理箱，按 status 区分。"
           },
           "totalMaterialQuantity": {
             "type": "integer",
             "format": "int32",
             "maximum": 2147483647,
-            "minimum": 0
+            "minimum": 0,
+            "description": "当前返回全部箱的件数"
+          },
+          "pendingBoxDetailIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "(?s).*?(?:^[1-9][0-9]{0,18}$).*"
+            },
+            "maxItems": 2147483647,
+            "minItems": 0,
+            "description": "待收明细 ID，全量原样提交。"
+          },
+          "pendingBoxCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "description": "确认箱数"
+          },
+          "pendingMaterialQuantity": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "确认件数"
+          },
+          "applicationChoices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/nariReceivingTasksQuery_ReceivingTaskResponseApplicationChoicesItem"
+            },
+            "description": "同一扫码对象关联多单，选择后重查。"
           }
         },
         "required": [
@@ -54412,6 +54271,19 @@
             },
             "maxItems": 2147483647,
             "minItems": 0
+          },
+          "warehouseRecordBoxId": {
+            "type": "string",
+            "pattern": "(?s).*?(?:^[1-9][0-9]{0,18}$).*"
+          },
+          "status": {
+            "type": "string",
+            "pattern": "\\QPENDING\\E|\\QRECEIVED\\E|\\QNOT_SHELVED\\E",
+            "enum": [
+              "PENDING",
+              "RECEIVED",
+              "NOT_SHELVED"
+            ]
           }
         },
         "required": [
@@ -54463,7 +54335,7 @@
           "lineType": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^(?:PANEL|QUANTITY)$"
+            "pattern": "\\QPANEL\\E|\\QQUANTITY\\E"
           },
           "materialBatch": {
             "type": "string",
@@ -54485,7 +54357,7 @@
             "type": "string",
             "maxLength": 64,
             "minLength": 1,
-            "pattern": "^(?:VEHICLE|BOX)$"
+            "pattern": "\\QVEHICLE\\E|\\QBOX\\E"
           },
           "containerCode": {
             "type": "string",
@@ -54508,11 +54380,11 @@
           },
           "contentState": {
             "type": "string",
-            "pattern": "^(?:UNKNOWN|EMPTY|LOADED)$"
+            "pattern": "\\QUNKNOWN\\E|\\QEMPTY\\E|\\QLOADED\\E"
           },
           "runtimeUsage": {
             "type": "string",
-            "pattern": "^(?:MATERIAL|FIXTURE)$"
+            "pattern": "\\QMATERIAL\\E|\\QFIXTURE\\E"
           }
         },
         "required": [
@@ -54572,7 +54444,7 @@
             "type": "string",
             "maxLength": 20,
             "minLength": 1,
-            "pattern": "^[1-9][0-9]{0,18}$"
+            "pattern": "(?s).*?(?:^[1-9][0-9]{0,18}$).*"
           },
           "taskNo": {
             "type": "string",
@@ -54622,7 +54494,7 @@
             "type": "string",
             "maxLength": 20,
             "minLength": 1,
-            "pattern": "^[1-9][0-9]{0,18}$"
+            "pattern": "(?s).*?(?:^[1-9][0-9]{0,18}$).*"
           },
           "applicationNo": {
             "type": "string",
@@ -54708,7 +54580,7 @@
             "type": "string",
             "maxLength": 64,
             "minLength": 1,
-            "pattern": "^(?:VEHICLE|BOX)$"
+            "pattern": "\\QVEHICLE\\E|\\QBOX\\E"
           },
           "containerCode": {
             "type": "string",
@@ -54731,11 +54603,11 @@
           },
           "contentState": {
             "type": "string",
-            "pattern": "^(?:UNKNOWN|EMPTY|LOADED)$"
+            "pattern": "\\QUNKNOWN\\E|\\QEMPTY\\E|\\QLOADED\\E"
           },
           "runtimeUsage": {
             "type": "string",
-            "pattern": "^(?:MATERIAL|FIXTURE)$"
+            "pattern": "\\QMATERIAL\\E|\\QFIXTURE\\E"
           }
         },
         "required": [
@@ -62244,255 +62116,23 @@
           }
         }
       },
-      "NariReceivingApplicationConfirm": {
+      "nariReceivingTasksQuery_ReceivingTaskResponseApplicationChoicesItem": {
         "type": "object",
         "properties": {
-          "requestId": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 1
-          },
-          "scanCode": {
-            "type": "string",
-            "maxLength": 128,
-            "minLength": 1
-          },
           "applicationId": {
             "type": "string",
-            "pattern": "^(?:[1-9][0-9]{0,18})$"
+            "minLength": 1,
+            "pattern": "(?s).*?(?:^[1-9][0-9]{0,18}$).*"
           },
-          "version": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 1
-          },
-          "pendingBoxDetailIds": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "pattern": "[1-9][0-9]{0,18}"
-            },
-            "minItems": 1
-          },
-          "remark": {
+          "applicationNo": {
             "type": "string",
-            "maxLength": 500,
-            "minLength": 0
+            "minLength": 1
           }
         },
         "required": [
           "applicationId",
-          "pendingBoxDetailIds",
-          "requestId",
-          "scanCode",
-          "version"
+          "applicationNo"
         ]
-      },
-      "ApiResultNariReceivingApplicationReceipt": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "message": {
-            "type": "string"
-          },
-          "data": {
-            "$ref": "#/components/schemas/NariReceivingApplicationReceipt"
-          },
-          "timestamp": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "traceId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "code",
-          "data",
-          "message",
-          "timestamp",
-          "traceId"
-        ]
-      },
-      "NariReceivingApplicationReceipt": {
-        "type": "object",
-        "properties": {
-          "requestId": {
-            "type": "string"
-          },
-          "applicationId": {
-            "type": "string"
-          },
-          "version": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "affectedCount": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "processedTime": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "object": {
-            "$ref": "#/components/schemas/NariReceivingScannedBox"
-          }
-        }
-      },
-      "NariReceivingScannedBox": {
-        "type": "object",
-        "properties": {
-          "containerType": {
-            "type": "string"
-          },
-          "containerCode": {
-            "type": "string"
-          }
-        }
-      },
-      "ApiResultNariReceivingApplicationScan": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "message": {
-            "type": "string"
-          },
-          "data": {
-            "$ref": "#/components/schemas/NariReceivingApplicationScan"
-          },
-          "timestamp": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "traceId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "code",
-          "data",
-          "message",
-          "timestamp",
-          "traceId"
-        ]
-      },
-      "NariReceivingApplicationBox": {
-        "type": "object",
-        "properties": {
-          "warehouseRecordBoxId": {
-            "type": "string"
-          },
-          "boxCode": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "PENDING",
-              "RECEIVED",
-              "NOT_SHELVED"
-            ]
-          },
-          "materialQuantity": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "materials": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/NariReceivingApplicationMaterial"
-            }
-          }
-        }
-      },
-      "NariReceivingApplicationMaterial": {
-        "type": "object",
-        "properties": {
-          "panelCode": {
-            "type": "string"
-          },
-          "orderNo": {
-            "type": "string"
-          },
-          "materialCode": {
-            "type": "string"
-          },
-          "materialBatch": {
-            "type": "string"
-          },
-          "quantity": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "lineType": {
-            "type": "string"
-          }
-        }
-      },
-      "NariReceivingApplicationScan": {
-        "type": "object",
-        "properties": {
-          "scanCode": {
-            "type": "string"
-          },
-          "applicationId": {
-            "type": "string"
-          },
-          "applicationNo": {
-            "type": "string"
-          },
-          "version": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "boxes": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/NariReceivingApplicationBox"
-            }
-          },
-          "totalBoxCount": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "totalMaterialQuantity": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "pendingBoxDetailIds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "pendingBoxCount": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "pendingMaterialQuantity": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "allowed": {
-            "type": "boolean"
-          },
-          "reason": {
-            "type": "string"
-          }
-        }
       }
     },
     "securitySchemes": {

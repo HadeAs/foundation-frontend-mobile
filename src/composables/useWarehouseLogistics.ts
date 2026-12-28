@@ -4,7 +4,8 @@ import type { DestinationLocation, LocationCandidate } from '../services/logisti
 import type { BoxMaterials } from '../services/warehouseApplication';
 import type { MaterialLine } from '../services/vehicleLoading';
 import type { LocationContainer, LocationSummary } from '../services/locationBinding';
-import { checkOptions, sameDestination } from '../services/logisticsValidation';
+import { sameDestination } from '../services/logisticsValidation';
+import { useTransportSource, type TransportSource } from './useTransportSource';
 import { ApiRequestError, requestId } from '../services/nariRequest';
 
 const text = (v: unknown, max = 128): v is string => typeof v === 'string' && !!v.trim() && v.length <= max;
@@ -48,28 +49,31 @@ function validLoad({ boxes, totalMaterialQuantity }: WarehouseSiteOptions) {
 }
 
 export function useWarehouseLogistics() {
-  const options = shallowRef<WarehouseSiteOptions | null>(null);
+  const { source: scanSource, options, vehicle, site, proposed, replacement, resolveScan, needsConfirmation, accept } = useTransportSource(api, 'warehouse');
   const origin = computed(() => options.value?.origin ?? null);
-  const vehicle = computed(() => options.value?.object ?? null);
   const loadDetails = computed(() => options.value?.object ? { ...options.value, object: options.value.object } : null);
   const needsRefresh = ref(false);
   const pending = shallowRef<WarehouseLogisticsRequest | null>(null);
-  const scanType = ref<WarehouseLogisticsRequest['scanType']>('LOCATION');
+  const scanType = computed(() => scanSource.value?.mode === 'vehicle' ? 'VEHICLE' : 'LOCATION');
   const scanCode = computed(() => scanType.value === 'VEHICLE' ? vehicle.value?.containerCode : origin.value?.locationCode);
-  const hint = computed(() => pending.value ? '请先核实缴库任务' : !origin.value ? '扫描或输入起始库位编码' : vehicle.value ? '可重扫载具编码' : '请补扫载具编码');
+  const hint = computed(() => {
+    if (pending.value) return '请先核实缴库任务';
+    if (!origin.value) return vehicle.value ? '请补扫起始库位' : '请扫描起始库位或料车';
+    return vehicle.value ? '可重扫库位或料车' : '请补扫料车';
+  });
   const destination = shallowRef<DestinationLocation | null>(null);
   const detail = shallowRef<BoxMaterials | null>(null);
   const choosing = ref(false);
   const busy = ref(false);
   const notice = ref<{ text: string; error: boolean } | null>(null);
-  const disabled = computed(() => busy.value || choosing.value || !!detail.value || !!pending.value);
+  const disabled = computed(() => busy.value || choosing.value || !!detail.value || !!pending.value || !!replacement.value);
   const candidates = computed(() => options.value?.destinations.map((item) => item.location) || []);
   const canSubmit = computed(() => !disabled.value && !needsRefresh.value && !options.value?.requiresVehicleScan && !!options.value?.eligibility.allowed && vehicle.value?.containerType === 'VEHICLE' && !!destination.value);
   let generation = 0;
   let active = true;
   function notify(message: string, error = false) { notice.value = { text: message, error }; }
   function clear() {
-    generation++; options.value = null; needsRefresh.value = false; pending.value = null; scanType.value = 'LOCATION'; destination.value = null;
+    generation++; accept(null); needsRefresh.value = false; pending.value = null; destination.value = null;
     detail.value = null; choosing.value = false; busy.value = false; notice.value = null;
   }
   function pause() { active = false; }
@@ -83,41 +87,46 @@ export function useWarehouseLogistics() {
     catch (cause) { if (id === generation) notify(cause instanceof Error ? cause.message : '请求失败，请重试', true); }
     finally { if (id === generation) busy.value = false; }
   }
+  function applySource(next: TransportSource<WarehouseSiteOptions>) {
+    const previous = destination.value;
+    const targets = next.options?.destinations ?? [];
+    const retained = targets.find(item => item.location.locationCode === previous?.locationCode)?.location;
+    accept(next);
+    destination.value = previous ? retained ?? null : needsRefresh.value ? null : targets.find(item => item.recommended)?.location ?? null;
+    needsRefresh.value = false;
+    if (previous && !retained) notify('原目标地点已不可用，请重新选择', true);
+  }
+  function cancelReplacement() { if (active) proposed.value = null; }
+  function confirmReplacement() {
+    if (active && !busy.value && proposed.value) applySource(proposed.value);
+  }
   async function scan(raw: string, fromVehicleApplication = false) {
     if (disabled.value || !active) return;
     const code = raw.trim();
     if (!text(code)) { notify('请输入有效编码（最多128个字符）', true); return; }
     await run(async (current) => {
-      const site = origin.value?.locationCode;
-      if (site === code) throw new Error('请扫描载具，更换起始库位请先清空页面');
-      const result = site ? await api.getOptions(site, code) : await api.getOptions(code);
-      if (!current()) return;
-      if (result?.object?.containerType === 'BOX') throw new Error('当前位置绑定的是料箱，不允许缴库发起');
-      checkOptions(result, site || code, site ? code : undefined, !site && fromVehicleApplication);
-      if (!result.requiresVehicleScan && (!result.eligibility.allowed || !result.destinations.length)) {
-        // A fresh denial for the displayed vehicle supersedes its old permission.
-        if (site && code === vehicle.value?.containerCode) {
-          needsRefresh.value = true;
-          destination.value = null;
+      const next = await resolveScan(code, current, fromVehicleApplication);
+      if (!next || !current()) return;
+      const result = next.options;
+      if (result) {
+        if (!result.requiresVehicleScan && (!result.eligibility.allowed || !result.destinations.length)) {
+          // A fresh denial for the displayed vehicle supersedes its old permission.
+          if (site.value === result.origin.locationCode && vehicle.value?.containerCode === result.object?.containerCode) {
+            needsRefresh.value = true;
+            destination.value = null;
+          }
+          throw new Error(result.eligibility.allowed ? '当前无可用库房目标地点' : result.eligibility.reason);
         }
-        throw new Error(result.eligibility.allowed ? '当前无可用库房目标地点' : result.eligibility.reason);
+        if (!validLoad(result) || (result.requiresVehicleScan && result.boxes.length))
+          throw new Error('载具与关联料箱信息不一致，请重新扫描');
+        if (!result.destinations.length) throw new Error('当前无可用库房目标地点');
+        const recommended = result.destinations.filter(item => item.recommended);
+        if (recommended.length > 1 || (recommended.length === 1) !== !!result.recommendedDestination ||
+            (result.recommendedDestination && !sameDestination(recommended[0].location, result.recommendedDestination)))
+          throw new Error('推荐目标地点与候选集合不一致，请重新扫描');
       }
-      if (!validLoad(result) || (result.requiresVehicleScan && result.boxes.length))
-        throw new Error('载具与关联料箱信息不一致，请重新扫描');
-      if (!result.destinations.length) throw new Error('当前无可用库房目标地点');
-      const recommended = result.destinations.filter(item => item.recommended);
-      if (recommended.length > 1 || (recommended.length === 1) !== !!result.recommendedDestination ||
-          (result.recommendedDestination && !sameDestination(recommended[0].location, result.recommendedDestination)))
-        throw new Error('推荐目标地点与候选集合不一致，请重新扫描');
-
-      const previous = destination.value;
-      const retained = result.destinations.find(item => item.location.locationCode === previous?.locationCode)?.location;
-      // Apply the whole response together. A changed route must never inherit stale box rows or a snapshot.
-      scanType.value = !site && fromVehicleApplication ? 'VEHICLE' : 'LOCATION';
-      options.value = result;
-      destination.value = previous ? retained ?? null : needsRefresh.value ? null : recommended[0]?.location ?? null;
-      needsRefresh.value = false;
-      if (previous && !retained) notify('原目标地点已不可用，请重新选择', true);
+      if (needsConfirmation(next)) proposed.value = next;
+      else applySource(next);
     });
   }
   async function refresh() {
@@ -183,6 +192,6 @@ export function useWarehouseLogistics() {
       clear(); notify(`缴库物流任务创建成功，任务编号：${task.taskNo}（${task.statusName}）`);
     });
   }
-  return { options, origin, vehicle, loadDetails, hint, scanCode, scanType, destination, candidates, detail, choosing, busy, disabled, canSubmit, notice,
+  return { options, origin, vehicle, replacement, cancelReplacement, confirmReplacement, loadDetails, hint, scanCode, scanType, destination, candidates, detail, choosing, busy, disabled, canSubmit, notice,
     pending, needsRefresh, refresh, notify, clear, pause, resume, dispose, scan, openChoice, closeChoice, choose, openMaterials, closeMaterials, submit };
 }

@@ -84,16 +84,14 @@ const cases: [string, string, () => Promise<unknown>][] = [
   ['post', '/warehouse-applications/batch-submit', () => application.submitBatch({
     requestId, boxes: [{ boxCode: '001', version: 1 }, { boxCode: '002', version: 2 }]
   })],
-  ['get', '/receiving/application-scan', () => receiving.scanApplication('箱/2')],
-  ['get', '/receiving/application-scan', () => receiving.scanApplication('箱/2', '9007199254741002')],
-  ['post', '/receiving/confirm-application', () => receiving.confirmApplication({
-    requestId, scanCode: '箱/2', applicationId: '9007199254741002', version: 3,
-    pendingBoxDetailIds: ['9223372036854775806', '9007199254741003'], remark: '整单接收'
-  })],
+  ['get', '/receiving/tasks', () => receiving.scanApplication('箱/2')],
+  ['get', '/receiving/tasks', () => receiving.scanApplication('车/2', '9007199254741002')],
   ['get', '/receiving/tasks', () => receiving.query(object.containerCode)],
   ['get', '/receiving/tasks', () => receiving.query(object.containerCode, '9007199254741001')],
-  ['get', '/receiving/tasks', () => receiving.query(object.containerCode, { applicationId: '9007199254741002' })],
-  ['get', '/receiving/tasks', () => receiving.query('箱/2', { applicationId: '9007199254741002' })],
+  ['post', '/receiving/confirm', () => receiving.confirm({ ...operation, applicationId: '9007199254741002',
+    object: { containerType: 'BOX', containerCode: '箱/2' }, pendingBoxDetailIds: ['9223372036854775806', '9007199254741003'], remark: '整单接收' })],
+  ['post', '/receiving/confirm', () => receiving.confirm({ ...operation, applicationId: '128',
+    object: { containerType: 'VEHICLE', containerCode: '车/2' }, pendingBoxDetailIds: ['302', '303'] })],
   ['post', '/receiving/confirm', () => receiving.confirm({ ...operation, applicationId: '9007199254741002', object })],
   ['post', '/receiving/confirm', () => receiving.confirm({ ...operation, applicationId: '9007199254741002',
     object: { containerType: 'BOX', containerCode: '箱/2' }, remark: '同单接收' })],
@@ -116,6 +114,7 @@ const cases: [string, string, () => Promise<unknown>][] = [
   ['get', '/shipping/objects', () => shipping.getObject(object.containerCode)],
   ['post', '/shipping/submit', () => shipping.submit({ ...operation, object, scanType: 'VEHICLE', scanCode: object.containerCode })],
   ['get', '/logistics/options', () => logistics.getOptions(logisticsInput.originLocationCode)],
+  ['get', '/logistics/options', () => logistics.getOptions(object.containerCode)],
   ['get', '/logistics/options', () => logistics.getOptions(logisticsInput.originLocationCode, object.containerCode)],
   ['post', '/logistics/tasks', () => logistics.create(logisticsInput)],
   ['post', '/logistics/tasks', () => logistics.create({ ...logisticsInput, bindingSnapshot: 'b'.repeat(64) })],
@@ -166,13 +165,16 @@ function checkFields(value: unknown, schema: Schema) {
     for (const item of value as unknown[]) checkFields(item, schema.items!);
   } else if (schema.type === 'integer') expect(Number.isInteger(value)).toBe(true);
   else if (schema.type) expect(typeof value).toBe(schema.type);
-  if (schema.pattern?.startsWith('\\Q') && schema.pattern.endsWith('\\E')) {
-    // Java's quoted enum literals are exported as an alternation.
-    expect(schema.pattern.slice(2, -2).split('\\E|\\Q')).toContain(value);
-  } else if (schema.pattern?.startsWith('(?s)')) {
-    expect(value).toMatch(new RegExp(schema.pattern.slice(4), 's'));
-  } else if (schema.pattern) {
-    expect(value).toMatch(new RegExp(schema.pattern));
+  if (schema.pattern) {
+    // Java annotations may be exported inside a second, anchored non-capturing group.
+    const pattern = schema.pattern.replace(/^\^\(\?:((?:\\Q|\(\?s\)).*)\)\$$/, '$1');
+    if (pattern.startsWith('\\Q') && pattern.endsWith('\\E')) {
+      expect(pattern.slice(2, -2).split('\\E|\\Q')).toContain(value);
+    } else if (pattern.startsWith('(?s)')) {
+      expect(value).toMatch(new RegExp(pattern.slice(4), 's'));
+    } else {
+      expect(value).toMatch(new RegExp(pattern));
+    }
   }
   if (schema.format === 'uuid') expect(value).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
 }
@@ -221,7 +223,7 @@ describe('documented Nari requests', () => {
       `get ${prefix}/receiving/not-shelving-records/{id}`
     ];
     expect([...active, ...notYetIntegrated].sort()).toEqual(documented.sort());
-    expect(active).toHaveLength(64);
+    expect(active).toHaveLength(62);
   });
   it.each(['all', 'selected'] as const)('preserves the original request UUID for manually replayed %s panel unbind', async mode => {
     if (mode === 'all') await panels.unbindAll('箱/1', 2, requestId);
@@ -274,6 +276,16 @@ describe('documented Nari requests', () => {
     await expect(application.submitBatch({ requestId, boxes: [{ boxCode: 'A', version: 1 }] })).rejects.toThrow();
     await expect(application.getObject(object.containerCode)).rejects.toThrow();
     await expect(receiving.confirm({ ...operation, taskId: '1', object })).rejects.toThrow();
+  });
+  it('receiving/application scope is explicit for boxes and vehicles and excluded for transport', async () => {
+    await receiving.scanApplication('BOX-1');
+    await receiving.scanApplication('CAR-1', '9007199254741002');
+    await receiving.query('BOX-1', '22');
+    expect(network.mock.calls.map(([r]) => r.data)).toEqual([
+      { scanCode: 'BOX-1', scope: 'APPLICATION' },
+      { scanCode: 'CAR-1', scope: 'APPLICATION', applicationId: '9007199254741002' },
+      { scanCode: 'BOX-1', taskId: '22' }
+    ]);
   });
   it.each(cases)('%s %s follows the current contract', async (method, path, invoke) => {
     await expect(invoke()).resolves.toEqual(responses[path] ?? { backend: true });

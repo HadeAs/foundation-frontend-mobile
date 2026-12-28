@@ -1069,6 +1069,28 @@
       #nari-logistics-prototype .nari-receipt-box .nari-list-sub {
         display: block;
       }
+      #nari-logistics-prototype .wb-receipt-hint {
+        padding: 6px 8px;
+        background: #fff7e6;
+        color: #83510b;
+        font-size: 12px;
+        border-radius: 5px;
+      }
+      #nari-logistics-prototype [data-wb="pick-application"] {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        min-height: 44px;
+        font-size: 13px;
+        font-weight: 600;
+        color: #087779;
+      }
+      #nari-logistics-prototype [data-wb="pick-application"]::after { content: '›'; }
+      #nari-logistics-prototype [data-modal-primary="close-receipt-review"] {
+        color: #bb3535;
+        border: 1px solid #bb3535;
+        background: white;
+      }
       #nari-logistics-prototype .wb-receipt-remark {
         grid-column: 1 / -1;
         height: 38px;
@@ -1769,6 +1791,7 @@
       .application-result .result-note { color: #087779; padding-bottom: 8px; border-bottom: 1px solid #dfebed; }
       .application-switch { width: 100%; min-height: 36px; color: #087779; background: white; border: 1px solid #cee1e3; border-radius: 5px; }
       .batch-box .wb-link { padding: 0; text-align: right; font-size: 13px; min-height: 26px; overflow-wrap: anywhere; }
+      #nari-logistics-prototype .warehouse-source,
       #nari-logistics-prototype .batch-box .nari-info-grid { align-items: center; grid-template-columns: auto minmax(0, 1fr); }
       #nari-logistics-prototype .landmark-board { padding: 0; background: #fff; }
       .landmark-floors { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid #d9e6e5; }
@@ -2525,12 +2548,15 @@
 
           function receiveBoxScreen() {
             var task = state.receipt.task;
-            if (!task && state.receipt.choice)
-              return page(
-                sequenceInput('扫描箱码或载具码', false) +
-                  panel('匹配到多个缴库申请', '', button('choose-receipt', '从清单选择申请')),
-                button('clear-receipt', '清空页面', 'nari-ghost-action'),
-              );
+            if (pendingReceipt) {
+              const { object, requestId } = pendingReceipt;
+              return page(sequenceInput('', true) + detailBlock('本次操作结果待确认', '范围冲突', [
+                ['容器编号', object.containerCode], ['请求标识', requestId],
+              ]) + '<div class="wb-receipt-hint">申请范围已变化，请重新查询并核对原申请。结果待核查时请保留原请求。</div>' +
+                button('review-receipt', '重新查询', 'nari-ghost-action'),
+                button('clear-receipt', '清空页面', 'nari-ghost-action', true) +
+                button('receive-application', '重试接收', 'nari-primary-action'));
+            }
             if (task && task.application) return applicationReceiptScreen(task);
             var list = task
               ? task.kind === 'carrier'
@@ -2570,10 +2596,9 @@
                   (list || '<li class="nari-empty">暂无明细</li>') +
                   '</ul></div></div>'
                 : '') +
-              '<div class="nari-work-footer nari-work-footer--receipt"><button type="button" class="nari-ghost-action" data-action="clear-page">清空页面</button>' +
-              '<button type="button" class="nari-danger-action nari-wms-action" data-action="clear-wms"' +
-              (!task || state.busy ? ' disabled' : '') +
-              '>清空WMS历史</button>' +
+              '<div class="nari-work-footer' + (task ? ' nari-work-footer--receipt' : '') + '"><button type="button" class="nari-ghost-action" data-action="clear-page">清空页面</button>' +
+              (task ? '<button type="button" class="nari-danger-action nari-wms-action" data-action="clear-wms"' +
+                (state.busy ? ' disabled' : '') + '>清空WMS历史</button>' : '') +
               '<button type="button" class="nari-primary-action" data-action="receive-confirm"' +
               (!task || state.busy ? ' disabled' : '') +
               '>确认接收</button></div></div>'
@@ -3411,15 +3436,11 @@
           let quickScenario = '';
 
           function newQuickTask() {
-            return { car: '', version: null, site: '', options: null, selected: '', needsRefresh: false, issue: '', search: '', floor: null, pending: null, shipment: null };
+            return { car: '', scannedVehicle: false, version: null, site: '', options: null, selected: '', needsRefresh: false, issue: '', search: '', floor: null, pending: null, shipment: null };
           }
 
           function quickActive() {
             return state.screen === 'logistics-create';
-          }
-
-          function quickCorrection() {
-            return quick.car && quick.site && !quick.pending ? 'car' : '';
           }
 
           function quickFreeCars() {
@@ -3438,13 +3459,14 @@
           function quickSample() {
             if (quick.pending) return '';
             if (quick.site) return quickFreeCars().find(code => code !== quick.car) || '';
+            if (quick.car) return quickFreeSites()[0] || '';
             return quickBoundSite()?.[0] || quickFreeSites()[0] || '';
           }
 
           function quickHint() {
             if (quick.pending) return '请先核实运输任务';
-            if (!quick.site) return '请扫描起始库位';
-            return quick.car ? '可重扫新的料车' : '请补扫料车';
+            if (!quick.site) return quick.car ? '请补扫起始库位' : '请扫描起始库位或料车';
+            return quick.car ? '可重扫库位或料车' : '请补扫料车';
           }
 
           function quickMatches(items, keyword) {
@@ -3474,13 +3496,12 @@
 
           function logisticsCreateScreen() {
             const q = quick;
-            const correction = quickCorrection();
             const prompt = q.shipment && q.car && q.shipment.car !== q.car
               ? '当前料车与发货料车 ' + escapeText(q.shipment.car) + ' 不同，本次运输不关联原发货单'
               : '';
-            const field = (label, key, empty) => '<div><span>' + label + (key === correction ? ' <span class="nari-tag">可重扫</span>' : '') + '</span>' +
+            const field = (label, key, empty) => '<div><span>' + label + (q[key] && !q.pending ? ' <span class="nari-tag">可重扫</span>' : '') + '</span>' +
               (q[key] ? '<b>' + escapeText(q[key]) + '</b>' : '<b class="vacant">' + empty + '</b>') + '</div>';
-            const source = '<section class="nari-section quick-source">' + field('起始库位', 'site', '待扫描') + field('料车', 'car', q.site ? '待补扫' : '待识别') +
+            const source = '<section class="nari-section quick-source">' + field('起始库位', 'site', q.car ? '待补扫' : '待扫描') + field('料车', 'car', q.site ? '待补扫' : '待扫描') +
               (q.shipment && !q.car ? '<div><span>发货料车</span><b>' + escapeText(q.shipment.car) + '</b></div>' : '') +
               (prompt ? '<div class="quick-prompt" role="status">' + prompt + '</div>' : '') + '</section>';
             const count = q.options?.destinations.length || 0;
@@ -3497,10 +3518,10 @@
                 '<div class="nari-list-scroll" data-quick-list data-list-scroll>' + quickRows() + '</div></section>';
             } else {
               content = emptyBlock(quickHint(),
-                '扫描库位后显示可达目标，未带出料车时请补扫');
+                q.car ? '补扫起始库位后显示可选目标地标' : '已绑定时自动带出另一项，未绑定时请补扫');
             }
             const help = '<div class="quick-heading"><strong>' +
-              (q.needsRefresh ? '请刷新目标' : q.site && !q.car ? '可预选目标，补扫料车后再发起' : '选择目标地标后立即发起运输') + '</strong>' +
+              (q.needsRefresh ? '请刷新目标' : !q.site ? '目标地标' : !q.car ? '可预选目标，补扫料车后再发起' : '选择目标地标后立即发起运输') + '</strong>' +
               (count && !q.pending ? '<span data-quick-count>共 ' + quickMatches(q.options.destinations, q.search).length + ' 个</span>' : '') + '</div>';
             const actions = q.pending ? button('quick-retry', '重试原请求', 'nari-primary-action', state.busy)
               : button('quick-clear', '清空页面', 'nari-ghost-action', state.busy) +
@@ -3509,25 +3530,26 @@
           }
 
           function quickGuide() {
-            const correction = quickCorrection();
             const locked = state.busy || !!quick.pending;
             const samples = (pairs) => pairs.map(([label, code]) =>
               button('sample', label + ' · ' + code, 'tool', locked, code)).join('');
             const bound = quickBoundSite();
             const cars = quickFreeCars().filter(code => code !== quick.car).slice(0, 2).map(code => ['料车', code]);
-            const sites = quickFreeSites().slice(0, 2).map(code => ['库位', code]);
+            const sites = quickFreeSites().filter(code => code !== quick.site).slice(0, 2).map(code => ['库位', code]);
             const result = [['taken', '目标被占用'], ['reject', '创建失败'], ['timeout', '创建超时']];
             const options = quick.site ? result : [['long', '目标长列表'], ['none', '无可达目标'], ...result];
             const step = quick.pending ? '结果未知，点击“重试原请求”核对同一笔任务。'
-              : correction ? '重扫会刷新目标。确认更换后请核对，再点选目标发单。'
-              : quick.site ? '可先预选目标。补扫 CAR-0102 可演示一号接驳台失效。' : '先扫起始库位，查看可达目标。';
-            const available = quick.site ? cars : sites;
+              : quick.site && quick.car ? '可重扫库位或料车。核对新组合后点选目标发单。'
+              : quick.site ? '可先预选目标。补扫 CAR-0102 可演示一号接驳台失效。'
+              : quick.car ? '料车未绑定库位，请补扫起始库位。' : '首扫库位或料车，已绑定时自动带出另一项。';
+            const available = [...sites, ...cars];
+            if (quick.site) available.unshift(['刷新库位', quick.site]);
             return '<div class="quick-samples"><p>' + step + '</p>' +
-              (!quick.site && bound ? '<div><strong>已关联车位</strong><div class="sample-set">' +
-                samples([['库位', bound[0]]]) + '</div></div>' : '') +
+              (!quick.pending && bound ? '<div><strong>已关联车位</strong><div class="sample-set">' +
+                samples([['库位', bound[0]], ['料车', bound[1].code]]) + '</div></div>' : '') +
               (!quick.pending ? '<div><strong>' + quickHint() + '</strong><div class="sample-set">' +
                 samples(available) + '</div></div><div><strong>拦截示例</strong><div class="sample-set">' +
-                samples(quick.site ? [['未结任务', 'CAR-TASK-01'], ['误扫库位', quick.site]] : [['误扫料车', 'CAR-0101'], ['料箱占位', 'KW-BOUND-BOX'], ['状态未知', 'KW-UNKNOWN']]) + '</div></div>' : '') +
+                samples([['未结任务', 'CAR-TASK-01'], ['料箱占位', 'KW-BOUND-BOX'], ['状态未知', 'KW-UNKNOWN']]) + '</div></div>' : '') +
               (!quick.pending ? '<div><strong>模拟下一次操作</strong><div class="sample-set">' +
                 options.map(([key, name]) => '<button class="tool" data-wb="quick-case" data-value="' + key +
                   '" aria-pressed="' + (quickScenario === key) + '"' + (locked ? ' disabled' : '') + '>' + name + '</button>').join('') +
@@ -3540,7 +3562,7 @@
             const occupant = locationContainers.get(code);
             if (occupant?.kind === 'box') throw new Error('起点已绑定料箱 ' + occupant.code + '，不能绑定料车');
             if (['BOX-NR-240821', 'CON-NR-0098'].includes(code))
-              throw new Error(quick.site ? '请扫描料车' : '请先扫描起始库位');
+              throw new Error('请扫描起始库位或料车，不能扫描料箱');
             if (code === 'KW-UNKNOWN') throw new Error('起点占用状态未知，请先核实');
             if (code === 'KW-TASK-01' || code === 'CAR-TASK-01') {
               if (blockingTask !== 'DONE') throw new Error('料车有未结束的运输任务，请先处理');
@@ -3549,13 +3571,13 @@
             if (car && quickTasks.has(car)) throw new Error('料车已有未结束任务 ' + quickTasks.get(car));
             if (car) return { car, site: site || (occupant ? code : '') };
             if (quickSites.includes(code) || quick.site === code) return { car: '', site: code };
-            throw new Error(quick.site ? '未识别到料车，请核对编码' : '未识别到起始库位，请核对编码');
+            throw new Error('未识别到起始库位或料车，请核对编码');
           }
 
           function quickOptions(code, vehicleCode) {
             mockRequest('logistics-options', vehicleCode ? { scanCode: code, vehicleCode } : { scanCode: code });
             const pair = quickLookup(code);
-            if (pair.site !== code || pair.car === code) throw new Error('请先扫描起始库位，不能先扫料车或料箱');
+            if (!pair.site) return { site: '', car: pair.car, scannedVehicle: true, destinations: [], eligibility: { allowed: false, reason: '' } };
             const vehicle = vehicleCode ? quickLookup(vehicleCode) : pair;
             if (vehicleCode && vehicle.car !== vehicleCode) throw new Error('请扫描料车');
             const none = quickScenario === 'none';
@@ -3569,7 +3591,7 @@
               !(vehicle.car === 'CAR-0102' && t.code === 'JBT-01-01') &&
               t.code !== pair.site && !quickTaken.has(t.code) && !locationContainers.has(t.code));
             return {
-              site: code, car: vehicle.car, requiresVehicleScan: !vehicle.car,
+              site: pair.site, car: vehicle.car, scannedVehicle: !!vehicleCode || code === pair.car, requiresVehicleScan: !vehicle.car,
               version: vehicle.car ? locationContainers.get(vehicle.site)?.version || 2 : null,
               bindingSnapshot: vehicleCode ? demoSnapshot() : undefined, vendor: 'STANDARD', destinations,
               eligibility: { allowed: !!vehicle.car && destinations.length > 0, reason: destinations.length ? '' : '当前起点没有可达的空闲目标地标' },
@@ -3583,7 +3605,8 @@
           function applyQuickOptions(source) {
             const selected = source.destinations.find(t => t.code === quick.selected);
             const lost = quick.selected && !selected;
-            Object.assign(quick, { site: source.site, car: source.car, version: source.version,
+            if (quick.site !== source.site) { quick.search = ''; quick.floor = null; }
+            Object.assign(quick, { site: source.site, car: source.car, scannedVehicle: source.scannedVehicle, version: source.version,
               options: source, issue: source.eligibility.reason, selected: selected?.code || '', needsRefresh: false });
             const hits = quickMatches(source.destinations, quick.search);
             if (!hits.length || (selected && !hits.includes(selected))) quick.search = '';
@@ -3592,22 +3615,34 @@
             return lost ? '预选目标已不可用，请重新选择' : selected ? '已保留预选目标，请点选目标发起运输' : '';
           }
 
+          function showTransportReplacement(currentSite, currentCar, nextSite, nextCar, action, candidate) {
+            const changingSite = currentSite && currentSite !== nextSite;
+            const rows = [];
+            if (changingSite) rows.push(['原起始库位', currentSite]);
+            rows.push([changingSite ? '新起始库位' : '起始库位', nextSite || '待补扫']);
+            if (currentCar && currentCar !== nextCar) rows.push(['当前料车', currentCar]);
+            rows.push([currentCar === nextCar ? '料车' : '新料车', nextCar || '待补扫']);
+            const body = '<div class="nari-info-grid">' + rows.map(([name, v]) =>
+              '<span class="nari-info-label">' + name + '</span><span class="nari-info-value">' + escapeText(v) + '</span>'
+            ).join('') + '</div><p>确认后仅更新本次运输信息，发起运输时才由后端处理车位关系。</p>';
+            showModal(changingSite ? '是否更换起始库位？' : '是否更换料车？', body, '确认更换', action, '取消');
+            stage.querySelector('[data-modal-primary="' + action + '"]').dataset.value = JSON.stringify(candidate);
+          }
+
           function quickScan(code) {
             if (quick.pending || state.busy || stage.querySelector('[role="dialog"]')) return;
-            if (code === quick.site) return showToast('请扫描料车，如需更换起始库位请先清空页面');
             let candidate, message;
-            runQuery('正在查询可达目标…', () => quickOptions(quick.site || code, quick.site ? code : undefined), result => {
-              if (quick.car && quick.car !== code) candidate = result;
+            runQuery('正在查询可达目标…', () => {
+              const scanned = quickLookup(code);
+              if (scanned.car === code) return quick.site ? quickOptions(quick.site, code) : quickOptions(code);
+              return quickOptions(code, quick.scannedVehicle ? quick.car : undefined);
+            }, result => {
+              if ((quick.site && quick.site !== result.site) || (quick.car && quick.car !== result.car)) candidate = result;
               else message = applyQuickOptions(result);
             }, () => {
               if (message) showToast(message, !!quick.selected);
               if (!candidate) return;
-              const rows = [['起始库位', quick.site], ['当前料车', quick.car], ['新料车', candidate.car]];
-              const body = '<div class="nari-info-grid">' + rows.map(([name, v]) =>
-                '<span class="nari-info-label">' + name + '</span><span class="nari-info-value">' + escapeText(v) + '</span>'
-              ).join('') + '</div><p>确认后更新料车和可达目标，发起运输时才由后端处理车位关系。</p>';
-              showModal('是否更换料车？', body, '确认更换', 'quick-replace', '取消');
-              stage.querySelector('[data-modal-primary="quick-replace"]').dataset.value = JSON.stringify(candidate);
+              showTransportReplacement(quick.site, quick.car, candidate.site, candidate.car, 'quick-replace', candidate);
             });
           }
 
@@ -4026,7 +4061,7 @@
             var object = model.object;
             var send = name === 'warehouse-send';
             var placeholder = send
-              ? model.pending ? '请先核实缴库任务' : !model.origin ? '扫描或输入起始库位编码' : object ? '可重扫载具编码' : '请补扫载具编码'
+              ? model.pending ? '请先核实缴库任务' : !model.origin ? object ? '请补扫起始库位' : '请扫描起始库位或料车' : object ? '可重扫库位或料车' : '请补扫料车'
               : name === 'finished-shipping'
                 ? '扫描或输入位置/料车/料箱编码'
                 : '扫描或输入载具/箱子编码';
@@ -4035,16 +4070,16 @@
             if (name === 'warehouse-apply' && !object) content += applicationSwitch();
             if (object || (send && model.origin)) {
               if (send) {
-                content += '<div class="nari-section"><div class="nari-section-body nari-info-grid">' +
-                  '<span class="nari-info-label">起始库位</span><span class="nari-info-value">' +
-                  escapeText(model.origin.code + ' · ' + model.origin.name) + '</span>' +
-                  '<span class="nari-info-label">载具 <span class="nari-tag">' + (object ? '可重扫' : '待补扫') +
-                  '</span></span><span class="nari-info-value">' + escapeText(object?.code || '请补扫载具') + '</span>' +
+                content += '<div class="nari-section"><div class="nari-section-body nari-info-grid warehouse-source">' +
+                  '<span class="nari-info-label">起始库位 <span class="nari-tag">' + (model.origin ? '可重扫' : '待补扫') +
+                  '</span></span><span class="nari-info-value">' + escapeText(model.origin ? model.origin.code + ' · ' + model.origin.name : '请补扫起始库位') + '</span>' +
+                  '<span class="nari-info-label">料车 <span class="nari-tag">' + (object ? '可重扫' : '待补扫') +
+                  '</span></span><span class="nari-info-value">' + escapeText(object?.code || '请补扫料车') + '</span>' +
                   (object ? '<span class="nari-info-label">实际内容</span><span class="nari-info-value">未确认</span>' : '') +
-                  (object ? '<span class="nari-info-label">关联物料</span><span class="nari-info-value">' +
+                  (object && model.origin ? '<span class="nari-info-label">关联物料</span><span class="nari-info-value">' +
                     materialCount(object.materials) + ' 件</span>' : '') + '</div></div>';
                 if (model.needsRefresh) content += '<div class="nari-state-detail" role="status">请刷新目标后重新选择</div>';
-                else content +=
+                else if (model.origin) content +=
                   '<div class="nari-section"><div class="nari-section-heading"><span>目标地点</span><span>' +
                   model.destinations.length +
                   ' 个可选</span></div><div class="nari-section-body">' +
@@ -4068,7 +4103,8 @@
                   ['关联物料', materialCount(object.materials) + ' 件'],
                 ]);
               }
-              if (send && !object) content += '<div class="nari-list-scroll nari-state-detail">可预选目标地点，补扫载具后再确认发起</div>';
+              if (send && !model.origin) content += emptyBlock('料车尚未绑定库位', '补扫起始库位后显示目标地点和关联料箱');
+              else if (send && !object) content += '<div class="nari-list-scroll nari-state-detail">可预选目标地点，补扫料车后再确认发起</div>';
               else if (send && !object.boxes.length)
                 content += '<div class="nari-list-scroll">' + emptyBlock('当前对象暂无关联料箱', '可重扫载具') + '</div>';
               else if (name === 'warehouse-apply' && object.kind === 'carrier') content += applicationSummary(object);
@@ -4112,7 +4148,7 @@
                   ? panel('本次缴库申请未通过', '', '<div class="application-result"><div class="result-reason">' +
                     escapeText(model.rejection) + '</div><div>请按提示处理后重新扫码申请。</div></div>')
                   : emptyBlock('请先扫描料车或料箱', '可连续扫描多个料箱，一次确认申请')
-                  : send ? emptyBlock('请先扫描起始库位', '识别库位后可补扫或重扫载具')
+                  : send ? emptyBlock('请先扫描起始库位或料车', '已绑定时自动带出另一项，未绑定时请补扫')
                   : emptyBlock(model.reason || '请先扫描作业对象', '识别后查看关联信息，再确认提交')) +
                 '</div>';
             return (
@@ -4171,31 +4207,62 @@
             return vehicleCode === 'CAR-CHANGE' ? targets.slice(1) : targets;
           }
 
+          function warehouseOptions(code, model) {
+            const bySite = /^(KW|JBT)-/.test(code);
+            if (/^BOX-/.test(code)) throw new Error('请扫描起始库位或料车，不能扫描料箱');
+            mockInfo(bySite ? 'location' : 'carrier', code);
+            if (code.includes('DENIED')) throw new Error('当前对象不满足缴库发起条件，请先完成缴库申请');
+            const linked = originalContainerLocation({ kind: 'carrier', code });
+            const site = bySite ? code : model.origin?.code || linked?.code || (code === 'CAR-0101' ? '' : 'KW-03-02');
+            const occupant = locationContainers.get(site);
+            if (site.includes('BOX') || occupant?.kind === 'box') throw new Error('当前位置绑定的是料箱，不允许缴库发起');
+            const vehicleCode = bySite ? model.scannedVehicle && model.object?.code : model.origin && code;
+            const car = bySite ? vehicleCode || occupant?.code || (site.includes('EMPTY') ? '' :
+              site === 'KW-03-03' ? 'CAR-NR-0099' : 'CAR-NR-0098') : code;
+            const scanCode = vehicleCode ? site : code;
+            const origin = site ? mockInfo('location', site) : null;
+            const destinations = site ? warehouseDestinations(site, car) : [];
+            if (site && !destinations.length) throw new Error('暂无可用目标地点');
+            const long = site.includes('LONG') ? longMaterials.map((item, i) => ({ code: 'BOX-NR-' + (240821 + i), materials: [item] })) : null;
+            const boxes = car && site ? warehouseVehicleBoxes(car, long) : [];
+            const result = {
+              code: scanCode, origin, scanType: bySite || vehicleCode ? 'LOCATION' : 'VEHICLE',
+              scannedVehicle: !bySite || !!vehicleCode, requiresVehicleScan: !car, destinations,
+              object: car ? { kind: 'carrier', code: car, version: vehicleCode ? 2 : 1, boxes, materials: boxes.flatMap(box => box.materials) } : null,
+              bindingSnapshot: vehicleCode ? demoSnapshot() : undefined,
+              conflictShown: site === model.origin?.code && model.conflictShown,
+            };
+            return mockRequest('warehouse-send-query', vehicleCode ? { scanCode, vehicleCode } : { scanCode }, result);
+          }
+
+          function applyWarehouseOptions(result) {
+            const previous = state.warehouse.destination;
+            const destination = previous ? result.destinations.find(target => target.code === previous.code)
+              : state.warehouse.needsRefresh || result.origin?.code.includes('NO-REC') ? null : result.destinations[0];
+            state.warehouse = { ...result, destination: destination || null };
+            return previous && !destination ? '原目标地点已不可用，请重新选择' : '';
+          }
+
+          function queryWarehouse(code, fromApplication) {
+            const model = state.warehouse;
+            if (model.pending || state.busy || stage.querySelector('[role="dialog"]')) return;
+            const site = model.origin?.code;
+            const car = model.object?.code;
+            let candidate, message;
+            runQuery('正在查询目标和关联料箱…', () => warehouseOptions(code, fromApplication ? {} : model), result => {
+              if (fromApplication) state.warehouse = {};
+              if (!fromApplication && ((site && site !== result.origin?.code) || (car && car !== result.object?.code))) candidate = result;
+              else message = applyWarehouseOptions(result);
+            }, () => {
+              if (message) showToast(message);
+              if (candidate) showTransportReplacement(site, car, candidate.origin?.code, candidate.object?.code, 'warehouse-replace', candidate);
+            });
+          }
+
           function queryNewBusiness(code, fromApplication = false) {
             var screen = state.screen;
             var key = newBusinessKey(screen);
-            if (screen === 'warehouse-send' && state.warehouse.origin) {
-              const model = state.warehouse;
-              if (model.pending) return;
-              const scanCode = model.origin.code;
-              const previous = model.destination;
-              runQuery('正在查询目标和关联料箱…', () => {
-                mockInfo('carrier', code);
-                const boxes = warehouseVehicleBoxes(code);
-                const destinations = warehouseDestinations(scanCode, code);
-                return mockRequest('warehouse-send-query', { scanCode, vehicleCode: code }, {
-                  object: { kind: 'carrier', code, version: 2, boxes, materials: boxes.flatMap(box => box.materials) },
-                  destinations, bindingSnapshot: demoSnapshot(), requiresVehicleScan: false,
-                });
-              }, result => {
-                const destination = previous ? result.destinations.find(target => target.code === previous.code)
-                  : model.needsRefresh || scanCode.includes('NO-REC') ? null : result.destinations[0];
-                Object.assign(model, result, { code: scanCode, scanType: 'LOCATION', destination: destination || null, needsRefresh: false });
-              }, () => {
-                if (previous && !model.destination) showToast('原目标地点已不可用，请重新选择');
-              });
-              return;
-            }
+            if (screen === 'warehouse-send') return queryWarehouse(code, fromApplication);
             const prior = screen === 'warehouse-apply' ? state.inbound.scannedBoxes || [] : [];
             if (prior.some(box => box.code === code)) {
               const list = stage.querySelector('[data-list-scroll]');
@@ -4210,7 +4277,6 @@
               function () {
                 var locationScan = /^(KW|JBT)-/.test(code);
                 if (screen === 'warehouse-apply' && locationScan) throw new Error('请扫描载具或箱子编码');
-                if (screen === 'warehouse-send' && !fromApplication && !locationScan) throw new Error('请先扫描起始库位');
                 var kind = locationScan
                   ? code.indexOf('BOX') >= 0
                     ? 'box'
@@ -4218,13 +4284,11 @@
                   : /^CAR-/.test(code)
                     ? 'carrier'
                     : 'box';
-                if (screen === 'warehouse-send' && locationScan && kind === 'box')
-                  throw new Error('当前位置绑定的是料箱，不允许缴库发起');
                 mockInfo(locationScan ? 'location' : kind, code);
                 if (screen === 'finished-shipping' && locationScan && code.indexOf('NONE') >= 0)
                   return { code: code, object: null, reason: '当前位置无可发货容器', destinations: [], destination: null };
                 var objectCode = locationScan ? (kind === 'box' ? 'BOX-NR-240821' : 'CAR-NR-0098') : code;
-                // 发货与发起运输共用演示车位，跳转后先扫起始库位。
+                // 发货与发起运输共用演示车位，跳转时自动按车号查询。
                 const shippedOccupant = screen === 'finished-shipping' && locationScan && locationContainers.get(code);
                 if (shippedOccupant) {
                   kind = shippedOccupant.kind;
@@ -4270,21 +4334,12 @@
                     return { pending, reason: '该车或料箱有待核实的缴库申请，请核实原请求' };
                   }
                 }
-                if (screen === 'warehouse-send' && kind === 'carrier') {
-                  boxes = warehouseVehicleBoxes(objectCode, boxes);
-                  materials = boxes.flatMap(box => box.materials);
-                }
                 if (screen === 'finished-shipping' && kind === 'carrier' && code.includes('MIX')) {
                   boxes = [
                     { code: 'BOX-MIX-01', materials: materials.slice(0, 2) },
                     { code: 'BOX-MIX-02', materials: materials.slice(2) },
                   ];
                 }
-                var destinations = screen === 'warehouse-send' ? warehouseDestinations(code) : [];
-                var reason = '';
-                if (screen === 'warehouse-send' && code.indexOf('DENIED') >= 0)
-                  throw new Error('当前对象不满足缴库发起条件，请先完成缴库申请');
-                if (screen === 'warehouse-send' && !destinations.length) throw new Error('暂无可用目标地点');
                 var result = {
                   code: code,
                   object: {
@@ -4294,21 +4349,9 @@
                     boxes: boxes,
                     origin: shippingOrigin || { code: locationScan ? code : 'KW-03-02', name: '三号缓存位' },
                   },
-                  destinations: destinations,
-                  destination: destinations[0] || null,
-                  reason: reason,
+                  destinations: [], destination: null, reason: '',
                 };
-                if (screen === 'warehouse-send') {
-                  result.origin = result.object.origin;
-                  result.scanType = locationScan ? 'LOCATION' : 'VEHICLE';
-                  result.requiresVehicleScan = locationScan && code.includes('EMPTY');
-                  if (result.requiresVehicleScan) result.object = null;
-                  else result.object.version = 1;
-                  if (code.includes('NO-REC')) result.destination = null;
-                }
-                root.dispatchEvent(
-                  new CustomEvent('nari-mock-request', { detail: { action: screen + '-query', payload: screen === 'warehouse-send' ? { scanCode: code } : { code } } }),
-                );
+                mockRequest(screen + '-query', { code });
                 return result;
               },
               function (result) {
@@ -4323,7 +4366,7 @@
                 var model = state[key];
                 if (model.verifiedVehicle) showApplicationResult(model.verifiedVehicle);
                 else if (model.reason) showToast(model.reason);
-                else if (screen !== 'warehouse-send' && (!model.object || !model.object.materials.length)) showToast('当前对象无可处理物料');
+                else if (!model.object || !model.object.materials.length) showToast('当前对象无可处理物料');
               },
             );
           }
@@ -4442,13 +4485,18 @@
             var examples =
               state.screen === 'warehouse-send'
                 ? state.warehouse.origin ? [
-                    ['CAR-NR-0099', '补扫或重扫载具'],
+                    [state.warehouse.origin.code, '刷新当前库位'],
+                    ['KW-03-03', '改扫其他库位'],
+                    ['KW-EMPTY', '改扫空库位'],
+                    ['CAR-NR-0099', '补扫或重扫料车'],
                     ['CAR-CHANGE', '首个目标失效'],
                     ['CAR-NR-0098', '另一载具'],
                     ['CAR-EMPTY', '无关联料箱'],
                     ['BOX-NR-240821', '误扫料箱'],
                   ] : [
-                    ['KW-03-02', '库位已绑定载具'],
+                    ['CAR-NR-0098', '已绑定库位的料车'],
+                    ['CAR-0101', '未绑定库位的料车'],
+                    ['KW-03-02', '库位已绑定料车'],
                     ['KW-EMPTY', '空库位补扫载具'],
                     ['KW-EMPTY-NO-REC', '空库位无推荐'],
                     ['KW-CONFLICT', '车位冲突'],
@@ -4470,6 +4518,7 @@
               examples = examples.concat([['BOX-A', '料箱 A'], ['BOX-B', '料箱 B'], ['BOX-EMPTY', '空料箱'], ['BOX-CAR', '已装车料箱'], ['BOX-LOCKED', '多箱提交失败']], applicationExamples);
             if (state.screen === 'finished-shipping')
               examples = examples.concat([
+                ['CAR-0101', '未绑定库位的料车'],
                 ['CAR-MIX', '混装料箱发货'],
                 ['KW-BOUND-CAR', '位置绑定料车'],
                 ['KW-BOX', '位置绑定料箱'],
@@ -4585,7 +4634,6 @@
 
           function go(name) {
             const reminder = quickActive() && name !== state.screen ? clearQuickTask() : '';
-            receiptQuery = '';
             if ((state.screen === 'material-call' || isContainerRelationScreen()) && name !== state.screen) clearPage();
             requestRevision += 1;
             taskRevision += 1;
@@ -4604,7 +4652,6 @@
 
           function back() {
             const reminder = quickActive() ? clearQuickTask() : '';
-            receiptQuery = '';
             if (state.screen === 'material-call' || isContainerRelationScreen()) clearPage();
             requestRevision += 1;
             taskRevision += 1;
@@ -4900,7 +4947,7 @@
                 detail: { action: action, payload: JSON.parse(JSON.stringify(payload)) },
               }),
             );
-            if (JSON.stringify(payload).indexOf('LOCKED') >= 0 && action !== 'box-info' && action !== 'receipt-query')
+            if (JSON.stringify(payload).indexOf('LOCKED') >= 0 && !['box-info', 'receipt-query', 'warehouse-send-query', 'warehouse-apply-query', 'finished-shipping-query'].includes(action))
               throw new Error('当前业务状态不允许此操作，请核对后重试');
             if (action === 'location-unbind' && state.position.failNextUnbind) {
               state.position.failNextUnbind = false;
@@ -5878,8 +5925,10 @@
                   showToast('上一笔运输任务结果待核实，请先重试原请求');
                   return;
                 }
+                quick = newQuickTask();
                 quick.shipment = { car: shippedCode, number: state.lastBusinessNumber };
                 render();
+                quickScan(shippedCode);
                 return;
               }
               if (modalAction === 'unbind-original' && state.position.box?.originalLocation) {
@@ -6745,7 +6794,6 @@
               created: '2026-11-24 08:' + suffix + ':00',
             };
           });
-          let receiptQuery = '';
           const rejectionSelection = new Map();
           function selectedBoxCount() {
             let count = 0;
@@ -6795,20 +6843,6 @@
           }
           function pendingTasksScreen() {
             const t = state.tasks;
-            if (receiptQuery)
-              return page(
-                panel(
-                  '选择缴库申请',
-                  escapeText(receiptQuery),
-                  applications
-                    .filter((a) => remaining(a).some((b) => receiptQuery === a.code || receiptQuery === b))
-                    .map((a) =>
-                      button('pick-application', a.id + '　选择此申请 ›', 'wb-card', false, a.id + '|' + receiptQuery),
-                    )
-                    .join(''),
-                  true,
-                ),
-              );
             const filters =
               '<div class="nari-task-filters"><input class="nari-input" data-task-filter="carrier" aria-label="箱号或载具号" placeholder="箱号或载具号" value="' +
               escapeText(t.carrier) +
@@ -6878,10 +6912,15 @@
             else rejectionSelection.delete(id);
             render();
           }
-          function receiptFor(code) {
-            const matches = applications.filter((a) => a.code === code || a.boxes.includes(code));
+          const receiptLoads = { 'CAR-MULTI': ['BOX-AP-02', 'BOX-SINGLE-02'], 'CAR-CHECK': ['BOX-SINGLE-03'] };
+          let pendingReceipt = null;
+          function receiptFor(code, selectedId) {
+            if (pendingReceipt) return true;
+            mockRequest('receiving/tasks', { scope: 'APPLICATION', scanCode: code, ...(selectedId ? { applicationId: selectedId } : {}) });
+            const loaded = Object.hasOwn(receiptLoads, code) ? receiptLoads[code] : [];
+            const matches = applications.filter((a) => a.code === code || a.boxes.some(b => b === code || loaded.includes(b)));
             if (!matches.length) return false;
-            const pending = matches.filter((a) => remaining(a).some((b) => code === a.code || code === b));
+            const pending = matches.filter((a) => remaining(a).some((b) => code === a.code || code === b || loaded.includes(b)));
             state.receipt = { task: null, note: '' };
             render();
             if (!pending.length) {
@@ -6894,22 +6933,27 @@
               showToast(state.receipt.note);
               return true;
             }
-            if (pending.length > 1) {
-              state.receipt.choice = code;
-              render();
-              showToast('匹配到多个缴库申请，请从清单选择');
-            } else openApplication(pending[0], code);
+            if (!selectedId && pending.length > 1) {
+              showModal('选择缴库申请', '<div class="wb-sub">' + escapeText(code) + ' 匹配到 ' + pending.length +
+                ' 张申请，请选择一张核对</div>' + pending.map(a =>
+                  button('pick-application', a.id, 'wb-card', false, receiptId(a) + '|' + code)).join(''), '', '', '取消');
+              return true;
+            }
+            const app = selectedId ? pending.find(a => receiptId(a) === selectedId) : pending[0];
+            if (app) openApplication(app, code);
+            else showToast('申请范围已变化，请重新扫描');
             return true;
           }
-          function openApplication(app, code, selected = false) {
+          function receiptId(app) {
+            return String(Number(app.id.split('-').pop()));
+          }
+          function openApplication(app, code) {
             const boxCodes = remaining(app);
             const byBox = app.boxes.includes(code);
-            const applicationId = String(Number(app.id.split('-').pop()));
+            const applicationId = receiptId(app);
             const version = 1 + app.received.length + app.rejected.size;
             const pendingBoxDetailIds = app.boxes.flatMap((b, index) =>
               boxCodes.includes(b) ? [String(Number(applicationId) * 10000 + index + 1)] : []);
-            if (byBox) mockRequest('receiving/application-scan', { scanCode: code, ...(selected ? { applicationId } : {}) });
-            state.receipt.choice = '';
             state.receipt.task = { application: app, code, byBox, boxCodes, applicationId, version, pendingBoxDetailIds, remark: '' };
             render();
           }
@@ -6917,28 +6961,29 @@
             const { application: a, byBox, boxCodes, code } = task;
             const count = (box) => (a.materialMap[box] || []).reduce((sum, m) => sum + (m.quantity || 1), 0);
             const sum = (boxes) => boxes.reduce((total, box) => total + count(box), 0);
-            const rows = byBox ? a.boxes : boxCodes;
+            const rows = a.boxes;
             const items = rows.map(box => {
               const status = a.received.includes(box) ? '已接收' : a.rejected.has(box) ? '不予上架' : '待接收';
               return '<button type="button" class="nari-receipt-box" data-wb="receipt-lines" data-value="' + escapeText(box) +
                 '"><span><span class="nari-list-main">' + escapeText(box) +
                 (byBox && box === code ? ' <span class="nari-tag">已扫</span>' : '') + '</span>' +
-                '<span class="nari-list-sub">' + (byBox ? status + ' · ' : '') + count(box) + ' 件物料</span></span>' +
+                '<span class="nari-list-sub">' + status + ' · ' + count(box) + ' 件物料</span></span>' +
                 '<span>查看物料 ›</span></button>';
             }).join('');
             return page(
               sequenceInput('扫描箱码或载具码', false) +
-                detailBlock('接收信息', byBox ? '按单接收' : '载具', [
+                detailBlock('接收信息', '按单接收', [
                   ['申请单号', a.id],
-                  [byBox ? '扫描箱码' : '对象编号', code],
+                  [byBox ? '扫描箱码' : '扫描车码', code],
                   ['待接收料箱', boxCodes.length + ' / ' + a.boxes.length + ' 箱'],
                   ['待接收物料', sum(boxCodes) + ' / ' + sum(a.boxes) + ' 件'],
                 ]) +
-                panel(byBox ? '申请料箱' : '本次接收料箱', '共 ' + rows.length + ' 箱', items, true),
+                (byBox ? '' : '<div class="wb-receipt-hint">本单可能包含车外料箱，请逐箱核对实物</div>') +
+                panel('申请料箱', '共 ' + rows.length + ' 箱', items, true),
               '<textarea class="wb-receipt-remark" data-receipt-remark maxlength="500" placeholder="接收备注（可选，最多500字）">' +
                 escapeText(task.remark) + '</textarea>' +
                 button('clear-receipt', '清空页面', 'nari-ghost-action') +
-                button('receive-application', byBox ? '确认接收（' + boxCodes.length + ' 箱）' : '确认接收', 'nari-primary-action', !boxCodes.length),
+                button('receive-application', '确认接收（' + boxCodes.length + ' 箱）', 'nari-primary-action', !boxCodes.length),
             );
           }
           const guideSteps = {
@@ -6966,9 +7011,9 @@
               '成功后可从缴库待接收查看，再到缴库接收扫描同一对象。',
               '明确拒绝后按提示修正再扫码。部分成功或结果待核实时请保留原车和料箱，只读核实原请求，可继续扫描无关料箱。',
             ],
-            'receive-box': ['扫描缴库单中任意一个待收箱或原料车。', '扫箱后可查看整单所有料箱、状态和缴库时的物料。确认一次只接收全部待收箱，已接收和不予上架的箱子不会再次提交。成功后可选择解绑车位。'],
+            'receive-box': ['扫描待收箱、原料车或当前装载待收箱的料车。多单时在弹窗中选择一张。', '核对整单箱状态、缴库物料快照及可能的车外料箱。确认一次只接收全部待收箱，已接收和不予上架的箱子不会再次提交。成功后可选择解绑车位。'],
             'pending-tasks': ['单箱在清单勾选，整车点左侧勾选框选箱。横线表示部分选中，对勾表示已选全部待接收箱。', '点底部“不予上架”，按申请核对箱号，填写一个共用原因后提交。'],
-            'finished-shipping': ['扫描料车、位置或料箱，查看关联物料并确认发货。', '整车发货成功后可继续发起物流任务。'],
+            'finished-shipping': ['扫描料车、位置或料箱，查看关联物料并确认发货。', '选择“是”自动查发货料车。已有库位直接选目标，未绑定时补扫库位。'],
             'line-side-inbound': [
               '先选地标，或扫描带有登记地标的料箱。',
               '连续扫料箱和料车，按箱去重，可移除误扫箱。',
@@ -6979,7 +7024,7 @@
               '点开记录查看入库时的板件、物料批次及数量。',
             ],
             'logistics-create': [
-              '先扫起始库位，获取目标并带出已关联的料车。',
+              '先扫库位或料车。有绑定时带出另一项，未绑定时补扫。重扫库位会刷新可选地标。',
               '空库位可预选目标。补扫或重扫后刷新目标，点选才发单。',
               '车位和料车齐全时点目标行发起运输，成功后直接清空页面。',
               '切换场景前请清空页面。用右上角“重置演示”恢复初始绑定和任务。',
@@ -6988,7 +7033,7 @@
             'logistics-cancel': ['查询未完成运输单。', '按当前资格选择取消或继续；版本冲突后核对最新状态，再次确认。'],
             'landmark-query': ['选择楼层和地标范围，查看本层全部地标。', '点击已绑定容器的占用卡片，核对库位和容器后确认释放。仅传感器有物时不可释放。', '释放后按最新状态刷新，右上角也可手动刷新。'],
             'traffic-control': ['按区域或状态查询。', '空闲区域可锁定，占用区域可释放，操作需二次确认。'],
-            'warehouse-send': ['先扫起始库位，查看目标地点。', '补扫或重扫载具后刷新关联料箱与目标。核对目标后确认发起。'],
+            'warehouse-send': ['首扫库位或料车，未绑定时补扫另一项。', '重扫库位或料车后核对新组合、目标和关联料箱，点击“确认发起”才建单。'],
             'material-call': [
               '扫描空闲位置，再按生产订单查询可叫料箱。',
               '勾选料箱后确认叫料；修改订单后点击查询才更新清单。',
@@ -7023,6 +7068,8 @@
             'line-side-inbound-records': [['历史料箱', 'BOX-HIS-001']],
             'receive-box': [
               ['整车申请', 'CAR-AP-01'],
+              ['一车多单', 'CAR-MULTI'],
+              ['范围冲突', 'CAR-CHECK'],
               ['扫一箱带出整单', 'BOX-AP-02'],
               ['单箱申请', 'BOX-SINGLE-02'],
               ['物流任务', 'CAR-TRANSPORT'],
@@ -7172,7 +7219,7 @@
             }
             if (state.screen === 'unique-pack' && stage.querySelector('[role="dialog"]') && !target.closest('[role="dialog"]')) return true;
             if (quickActive() && (state.busy || (stage.querySelector('[role="dialog"]') && !target.closest('[role="dialog"]')))) return true;
-            if (state.screen === 'warehouse-apply' && stage.querySelector('[role="dialog"]') && !target.closest('[role="dialog"]')) return true;
+            if (['warehouse-apply', 'warehouse-send'].includes(state.screen) && stage.querySelector('[role="dialog"]') && !target.closest('[role="dialog"]')) return true;
             const act = target.dataset.wb || target.dataset.modalPrimary;
             const value = target.dataset.value || '';
             switch (act) {
@@ -7201,6 +7248,12 @@
               case 'application-open': state.inbound.pending = pendingApplications.values().next().value; render(); break;
               case 'application-verify': verifyApplication(); break;
               case 'quick-refresh': quickScan(quick.car); break;
+              case 'warehouse-replace': {
+                const message = applyWarehouseOptions(JSON.parse(value));
+                render();
+                if (message) showToast(message);
+                break;
+              }
               case 'quick-replace': {
                 const message = applyQuickOptions(JSON.parse(value));
                 render();
@@ -7432,22 +7485,9 @@
                 showToast('已将 ' + count + ' 箱标记为不予上架', true);
                 break;
               }
-              case 'choose-receipt': {
-                const code = state.receipt.choice;
-                go('pending-tasks');
-                receiptQuery = code;
-                render();
-                break;
-              }
               case 'pick-application': {
                 const [id, code] = value.split('|');
-                receiptQuery = '';
-                go('receive-box');
-                openApplication(
-                  applications.find((a) => a.id === id),
-                  code,
-                  true,
-                );
+                receiptFor(code, id);
                 break;
               }
               case 'clear-receipt':
@@ -7466,27 +7506,49 @@
                   value,
                 );
                 break;
+              case 'review-receipt': {
+                const { object, applicationId, requestId } = pendingReceipt;
+                mockRequest('receiving/tasks', { scope: 'APPLICATION', scanCode: object.containerCode, applicationId });
+                const app = applications.find(a => receiptId(a) === applicationId);
+                showModal('核实原接收请求', '请求标识 ' + escapeText(requestId) + '。申请 ' + escapeText(app.id) +
+                  '，当前待接收 ' + remaining(app).length + ' 箱。请核实后台结果，只有确认原请求已结束后才能清除本地记录。此操作不会提交接收。',
+                  '已核实，清除记录', 'close-receipt-review', '保留请求');
+                break;
+              }
+              case 'close-receipt-review':
+                pendingReceipt = null;
+                clearPage();
+                state.receipt.note = '已结束原请求核查，请重新扫码核对';
+                render();
+                break;
               case 'receive-application': {
+                if (pendingReceipt) {
+                  mockRequest('receiving/confirm', pendingReceipt);
+                  showToast('申请范围已变化，请重新查询并核对原申请');
+                  break;
+                }
                 const t = state.receipt.task,
                   a = t.application;
                 const pending = remaining(a);
-                if (pending.length !== t.boxCodes.length || !t.boxCodes.every((b) => pending.includes(b))) {
-                  clearPage();
+                const request = {
+                  requestId: crypto.randomUUID(), applicationId: t.applicationId, version: t.version,
+                  object: { containerType: t.byBox ? 'BOX' : 'VEHICLE', containerCode: t.code },
+                  pendingBoxDetailIds: t.pendingBoxDetailIds,
+                  ...(t.remark.trim() ? { remark: t.remark.trim() } : {}),
+                };
+                mockRequest('receiving/confirm', request);
+                if (t.code === 'CAR-CHECK' || pending.length !== t.boxCodes.length || !t.boxCodes.every((b) => pending.includes(b))) {
+                  pendingReceipt = request;
                   render();
-                  showToast('申请范围已变化，请重新扫描');
                   break;
-                }
-                if (t.byBox) {
-                  mockRequest('receiving/confirm-application', {
-                    requestId: crypto.randomUUID(), scanCode: t.code, applicationId: t.applicationId,
-                    version: t.version, pendingBoxDetailIds: t.pendingBoxDetailIds,
-                    ...(t.remark.trim() ? { remark: t.remark.trim() } : {}),
-                  });
                 }
                 a.received.push(...t.boxCodes);
                 clearPage();
                 finish('缴库接收成功');
-                offerRelease(a.code.startsWith('CAR-') ? [[a.code, a.location, remaining(a).length ? '等待料箱处理' : '已解绑']] : []);
+                const vehicle = t.byBox ? a.code : t.code;
+                const loaded = Object.hasOwn(receiptLoads, vehicle) ? receiptLoads[vehicle] : [];
+                const waiting = applications.some(app => remaining(app).some(box => loaded.includes(box)));
+                offerRelease(vehicle.startsWith('CAR-') ? [[vehicle, a.location, waiting ? '等待料箱处理' : '已解绑']] : []);
                 break;
               }
               case 'offer-update':

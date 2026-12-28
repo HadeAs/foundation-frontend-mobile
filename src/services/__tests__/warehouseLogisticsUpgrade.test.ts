@@ -10,7 +10,7 @@ import WarehousePage from '../../pages/warehouse-logistics/index.vue';
 import ScanInput from '../../components/ScanInput.vue';
 
 const hooks = vi.hoisted(() => ({ load: [] as ((query: Record<string, string>) => void)[], show: [] as (() => void)[], hide: [] as (() => void)[] }));
-vi.mock('@dcloudio/uni-app', () => ({ onLoad: (fn: typeof hooks.load[number]) => hooks.load.push(fn),
+vi.mock('@dcloudio/uni-app', () => ({ onBackPress: vi.fn(), onLoad: (fn: typeof hooks.load[number]) => hooks.load.push(fn),
   onShow: (fn: () => void) => hooks.show.push(fn), onHide: (fn: () => void) => hooks.hide.push(fn) }));
 const snapshot = (): WarehouseLogisticsOptions => {
   const destinations = [1, 2].map(index => ({ location: { locationCode: 'DEST-' + index, locationName: '库房接驳位' + index,
@@ -38,11 +38,14 @@ const empty = () => ({ ...snapshot(), requiresVehicleScan: true, object: undefin
 beforeEach(() => {
   hooks.load.length = hooks.show.length = hooks.hide.length = 0;
   vi.stubGlobal('uni', { navigateBack: vi.fn() });
-  vi.spyOn(locations, 'getLocation'); vi.spyOn(locations, 'getContainer'); vi.spyOn(warehouseApplicationApi, 'getObject');
+  vi.spyOn(locations, 'getLocation'); vi.spyOn(locations, 'getContainer').mockImplementation(async code => {
+    if (code.startsWith('SOURCE-')) throw new ApiRequestError('未找到容器', 404);
+    return { container: { ...snapshot().object, containerCode: code }, eligibility: { allowed: true } };
+  }); vi.spyOn(warehouseApplicationApi, 'getObject');
   vi.spyOn(locations, 'bind'); vi.spyOn(locations, 'rebind'); vi.spyOn(locations, 'unbind');
 });
 afterEach(() => {
-  for (const unused of [locations.getLocation, locations.getContainer, warehouseApplicationApi.getObject, locations.bind, locations.unbind, locations.rebind])
+  for (const unused of [locations.getLocation, warehouseApplicationApi.getObject, locations.bind, locations.unbind, locations.rebind])
     expect(unused).not.toHaveBeenCalled();
   vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
@@ -194,13 +197,102 @@ describe('warehouse logistics 2026-10-12.1', () => {
     expect(wrapper.find('.cascade-modal').exists()).toBe(true);
     await wrapper.get('.cascade-modal .actions button').trigger('tap');
     wrapper.findComponent(ScanInput).vm.$emit('scan', 'SOURCE-1'); await flushPromises();
-    expect(get).toHaveBeenCalledOnce();
-    expect(wrapper.text()).toContain('更换起始库位请先清空页面');
+    expect(get.mock.calls).toEqual([['SOURCE-1'], ['SOURCE-1']]);
+    expect(wrapper.find('.dialog').exists()).toBe(false);
     wrapper.unmount();
   });
 });
 
 describe('缴库发起按起点和载具刷新候选', () => {
+  it('手扫已绑定料车直接查目标和关联箱，确认后按车提交', async () => {
+    const get = vi.spyOn(api, 'getOptions').mockResolvedValue(snapshot());
+    const create = vi.spyOn(api, 'create').mockImplementation(async input => receipt(input));
+    const flow = useWarehouseLogistics();
+    await flow.scan(' CAR-1 ');
+    expect(get.mock.calls).toEqual([['CAR-1']]);
+    expect(flow.origin.value?.locationCode).toBe('SOURCE-1');
+    expect(flow.loadDetails.value?.boxes).toHaveLength(2);
+    expect(flow.destination.value?.locationCode).toBe('DEST-2');
+    expect(create).not.toHaveBeenCalled();
+    await flow.submit();
+    expect(create.mock.calls[0][0]).toMatchObject({ scanType: 'VEHICLE', scanCode: 'CAR-1', version: 7 });
+    expect(flow.vehicle.value).toBeNull();
+  });
+
+  it.each([false, true])('未绑定料车先显示车号，补扫库位取完整快照和箱明细，申请跳转=%s', async fromApplication => {
+    const get = vi.spyOn(api, 'getOptions').mockRejectedValueOnce(new ApiRequestError('未绑定起点', 400))
+      .mockResolvedValueOnce(refreshed());
+    const create = vi.spyOn(api, 'create').mockImplementation(async input => receipt(input));
+    const flow = useWarehouseLogistics();
+    await flow.scan('CAR-2', fromApplication);
+    expect(flow.vehicle.value?.containerCode).toBe('CAR-2');
+    expect(flow.hint.value).toBe('请补扫起始库位');
+    expect(flow.origin.value).toBeNull();
+    expect(flow.loadDetails.value).toBeNull();
+    expect(flow.canSubmit.value).toBe(false);
+    await flow.scan('SOURCE-1');
+    expect(get.mock.calls).toEqual([['CAR-2'], ['SOURCE-1', 'CAR-2']]);
+    expect(flow.loadDetails.value?.boxes[0].boxCode).toBe('BOX-NEW');
+    expect(create).not.toHaveBeenCalled();
+    await flow.submit();
+    expect(create.mock.calls[0][0]).toMatchObject({ scanType: 'LOCATION', scanCode: 'SOURCE-1',
+      version: 8, bindingSnapshot: refreshed().bindingSnapshot, destinationLocationCode: 'DEST-2' });
+  });
+
+  it('更换库位保留实扫料车，取消不改变明细，确认后只按最新库位及快照提交', async () => {
+    const first = { ...snapshot(), origin: { locationCode: 'SOURCE-2', locationName: '原始位' } };
+    const next = refreshed('CAR-1', 10, 'BOX-10');
+    const get = vi.spyOn(api, 'getOptions').mockResolvedValueOnce(first).mockResolvedValue(next);
+    const create = vi.spyOn(api, 'create').mockImplementation(async input => receipt(input));
+    const flow = useWarehouseLogistics();
+    await flow.scan('CAR-1');
+    await flow.scan('SOURCE-1');
+    expect(flow.replacement.value?.changingSite).toBe(true);
+    await flow.submit();
+    expect(create).not.toHaveBeenCalled();
+    flow.cancelReplacement();
+    expect(flow.options.value).toBe(first);
+    await flow.scan('SOURCE-1');
+    flow.confirmReplacement();
+    expect(flow.loadDetails.value?.boxes[0].boxCode).toBe('BOX-10');
+    await flow.scan('SOURCE-1');
+    expect(get.mock.calls).toEqual([['CAR-1'], ...Array(3).fill(['SOURCE-1', 'CAR-1'])]);
+    await flow.submit();
+    expect(create.mock.calls[0][0]).toMatchObject({ scanCode: 'SOURCE-1', scanType: 'LOCATION', version: 10,
+      object: { containerCode: 'CAR-1' }, bindingSnapshot: next.bindingSnapshot });
+  });
+
+  it('库位自动带出的车不随换位保留，切换空位清除车和箱，原目标失效后需重选', async () => {
+    const preview = empty();
+    preview.origin.locationCode = 'SOURCE-2';
+    preview.destinations = preview.destinations.slice(0, 1);
+    const get = vi.spyOn(api, 'getOptions').mockResolvedValueOnce(snapshot()).mockResolvedValueOnce(preview);
+    const flow = useWarehouseLogistics();
+    await flow.scan('SOURCE-1'); await flow.scan('SOURCE-2');
+    expect(get.mock.calls).toEqual([['SOURCE-1'], ['SOURCE-2']]);
+    expect(flow.replacement.value?.vehicle).toBeNull();
+    flow.confirmReplacement();
+    expect(flow.origin.value?.locationCode).toBe('SOURCE-2');
+    expect(flow.vehicle.value).toBeNull();
+    expect(flow.loadDetails.value).toBeNull();
+    expect(flow.destination.value).toBeNull();
+    expect(flow.canSubmit.value).toBe(false);
+    expect(flow.notice.value?.text).toContain('原目标地点已不可用');
+  });
+
+  it('首扫超时不猜测车位关系，二次扫码识别失败保留原信息', async () => {
+    vi.spyOn(api, 'getOptions').mockRejectedValueOnce(new ApiRequestError('超时', 408)).mockResolvedValue(snapshot());
+    const flow = useWarehouseLogistics();
+    await flow.scan('CAR-1');
+    expect(locations.getContainer).not.toHaveBeenCalled();
+    await flow.scan('SOURCE-1');
+    const before = flow.options.value;
+    vi.mocked(locations.getContainer).mockRejectedValueOnce(new ApiRequestError('无法唯一识别', 400));
+    await flow.scan('OTHER');
+    expect(flow.notice.value?.text).toBe('无法唯一识别');
+    expect(flow.options.value).toBe(before);
+  });
+
   it('先预选，补扫和同车重扫后采用最新目标、关联箱、版本及快照，重复提交受保护', async () => {
     const latest = refreshed('CAR-2', 19, 'BOX-19');
     latest.destinations[0].location.locationName = '目标新名称';
@@ -268,6 +360,8 @@ describe('缴库发起按起点和载具刷新候选', () => {
       expect(flow.loadDetails.value?.boxes[0].boxCode).toBe('BOX-1');
     }
     await flow.scan('CAR-2'); expect(get).toHaveBeenCalledTimes(9);
+    expect(flow.replacement.value?.vehicle?.containerCode).toBe('CAR-2');
+    flow.confirmReplacement();
     expect(flow.loadDetails.value?.boxes).toEqual([]); expect(flow.vehicle.value?.containerCode).toBe('CAR-2');
   });
 
@@ -275,6 +369,8 @@ describe('缴库发起按起点和载具刷新候选', () => {
     const get = vi.spyOn(api, 'getOptions').mockResolvedValueOnce(snapshot()).mockResolvedValueOnce(refreshed()).mockResolvedValueOnce(refreshed('CAR-2', 10));
     const create = vi.spyOn(api, 'create').mockRejectedValueOnce(new ApiRequestError('目标已占用', 409)).mockImplementation(async input => receipt(input));
     const flow = useWarehouseLogistics(); await flow.scan('CAR-1', true); await flow.scan('CAR-2');
+    expect(flow.canSubmit.value).toBe(false);
+    flow.confirmReplacement();
     expect(flow.scanType.value).toBe('LOCATION'); expect(flow.scanCode.value).toBe('SOURCE-1');
     await flow.submit(); await flow.submit(); expect(create).toHaveBeenCalledOnce();
     expect(flow.needsRefresh.value).toBe(true); expect(flow.destination.value).toBeNull();

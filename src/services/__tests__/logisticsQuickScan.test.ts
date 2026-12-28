@@ -33,14 +33,13 @@ beforeEach(() => {
 });
 afterEach(() => {
   expect(locations.getLocation).not.toHaveBeenCalled();
-  expect(locations.getContainer).not.toHaveBeenCalled();
   expect(locations.bind).not.toHaveBeenCalled();
   expect(locations.rebind).not.toHaveBeenCalled();
   expect(locations.unbind).not.toHaveBeenCalled();
   vi.restoreAllMocks();
 });
 
-describe('首扫起始库位，补扫及重扫料车只读刷新目标和关系快照', () => {
+describe('库位或料车首扫，补扫和重扫只读刷新目标和关系快照', () => {
   it('同一物理区域按功能区分组，按功能区名称或编码筛选目标', async () => {
     const flow = useLogisticsCreation(); await flow.scan('S1');
     expect(flow.floors.value[0].count).toBe(2);
@@ -63,14 +62,91 @@ describe('首扫起始库位，补扫及重扫料车只读刷新目标和关系�
     }
   });
 
-  it('料车有无库位均不能首扫，料箱和绑定料箱的库位也不接受', async () => {
+  it('已绑定料车可首扫，直接带出起点和目标，点选后按该料车版本发单', async () => {
     const flow = useLogisticsCreation();
-    for (const origin of [site('S1'), null]) {
-      vi.mocked(api.getOptions).mockResolvedValueOnce(Object.assign(original(), { origin }));
-      await flow.scan('C1');
-      expect(flow.notice.value?.text).toContain('请先扫描起始库位');
-      expect(flow.options.value).toBeNull();
-    }
+    flow.setShipment('C1', 'SHIP1');
+    await flow.scan(' C1 ');
+    expect(flow.site.value).toBe('S1');
+    expect(flow.vehicle.value?.containerCode).toBe('C1');
+    expect(flow.candidates.value).toHaveLength(2);
+    expect(locations.getContainer).not.toHaveBeenCalled();
+    expect(api.create).not.toHaveBeenCalled();
+    await flow.submit(flow.visible.value[0]);
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ originLocationCode: 'S1', version: 5, shippingNo: 'SHIP1' }));
+  });
+
+  it('未绑定料车先展示，补扫库位按新组合查询，重扫同库位刷新版本和目标', async () => {
+    const flow = useLogisticsCreation();
+    vi.mocked(api.getOptions).mockRejectedValueOnce(new ApiRequestError('未绑定起点', 400));
+    await flow.scan('C2');
+    expect(flow.vehicle.value?.containerCode).toBe('C2');
+    expect(flow.hint.value).toBe('请补扫起始库位');
+    expect(flow.candidates.value).toEqual([]);
+    vi.mocked(locations.getContainer).mockRejectedValueOnce(new ApiRequestError('非容器', 404));
+    await flow.scan('S1');
+    const old = flow.visible.value[0];
+    const updated = original();
+    vi.mocked(api.getOptions).mockResolvedValueOnce({ ...updated, object: car('C2', 51),
+      destinations: updated.destinations.slice(1), bindingSnapshot: 'N'.repeat(64) });
+    await flow.scan('S1');
+    expect(vi.mocked(api.getOptions).mock.calls).toEqual([['C2'], ['S1', 'C2'], ['S1', 'C2']]);
+    expect(flow.candidates.value.map(t => t.locationCode)).toEqual(['D2']);
+    await flow.submit(old);
+    expect(api.create).not.toHaveBeenCalled();
+    await flow.submit(flow.visible.value[0]);
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ originLocationCode: 'S1', version: 51,
+      destinationLocationCode: 'D2', bindingSnapshot: 'N'.repeat(64), object: { containerType: 'VEHICLE', containerCode: 'C2' } }));
+  });
+
+  it('先扫车再换库位保留实扫车。取消不替换，确认后切换候选和快照', async () => {
+    const flow = useLogisticsCreation();
+    await flow.scan('C1');
+    const old = flow.candidates.value;
+    const next = { ...original(), origin: site('S2'), bindingSnapshot: 'B'.repeat(64), destinations: original().destinations.slice(1) };
+    vi.mocked(locations.getContainer).mockRejectedValue(new ApiRequestError('无此容器', 404));
+    vi.mocked(api.getOptions).mockResolvedValue(next);
+    await flow.scan('S2');
+    expect(flow.replacement.value?.site).toBe('S2');
+    expect(flow.site.value).toBe('S1');
+    await flow.submit(old[0]); flow.cancelReplacement();
+    expect(flow.candidates.value).toBe(old);
+    await flow.scan('S2'); flow.confirmReplacement();
+    expect(api.getOptions).toHaveBeenLastCalledWith('S2', 'C1');
+    expect(flow.site.value).toBe('S2');
+    expect(flow.vehicle.value?.containerCode).toBe('C1');
+    expect(flow.visible.value.map(t => t.locationCode)).toEqual(['D2']);
+    expect(api.create).not.toHaveBeenCalled();
+  });
+
+  it('重扫库位时按新起点重新带出关联车，不把自动带出的车带往新起点', async () => {
+    const flow = useLogisticsCreation();
+    await flow.scan('S1');
+    vi.mocked(locations.getContainer).mockRejectedValueOnce(new ApiRequestError('无此容器', 404));
+    vi.mocked(api.getOptions).mockResolvedValueOnce({ ...original(), origin: site('S2'), object: car('C3', 7) });
+    await flow.scan('S2'); flow.confirmReplacement();
+    expect(api.getOptions).toHaveBeenLastCalledWith('S2');
+    expect(flow.vehicle.value?.containerCode).toBe('C3');
+    expect(flow.site.value).toBe('S2');
+    expect(api.create).not.toHaveBeenCalled();
+  });
+
+  it('容器类型不明或识别超时不改起点，不继续查询，清空后忽略迟到识别结果', async () => {
+    const flow = useLogisticsCreation();
+    await flow.scan('S1');
+    vi.mocked(locations.getContainer).mockRejectedValueOnce(new ApiRequestError('容器重码', 400))
+      .mockRejectedValueOnce(new Error('断网'));
+    await flow.scan('X'); expect(flow.notice.value?.text).toBe('容器重码');
+    await flow.scan('X'); expect(flow.notice.value?.text).toBe('断网');
+    expect(flow.site.value).toBe('S1');
+    const scan = flow.scan('C2');
+    flow.clear(); await scan;
+    expect(api.getOptions).toHaveBeenCalledOnce();
+    expect(flow.vehicle.value).toBeNull();
+    expect(flow.candidates.value).toEqual([]);
+  });
+
+  it('料箱和绑定料箱的库位均不接受', async () => {
+    const flow = useLogisticsCreation();
     const box = { ...car('B1', 3), containerType: 'BOX' as const };
     for (const code of ['B1', 'S1']) {
       vi.mocked(api.getOptions).mockResolvedValueOnce({ ...original(), object: box });
@@ -127,7 +203,7 @@ describe('首扫起始库位，补扫及重扫料车只读刷新目标和关系�
       bindingSnapshot: 'Y'.repeat(64), destinations: original().destinations.slice(1) };
     vi.mocked(api.getOptions).mockResolvedValueOnce(replacement).mockResolvedValueOnce(replacement);
     await flow.scan('C2');
-    expect(flow.replacement.value?.containerCode).toBe('C2');
+    expect(flow.replacement.value?.vehicle?.containerCode).toBe('C2');
     await flow.submit(targets[0]); flow.cancelReplacement();
     expect(flow.vehicle.value?.containerCode).toBe('C1'); expect(flow.candidates.value).toBe(targets);
     await flow.scan('C2'); flow.confirmReplacement();
@@ -160,7 +236,7 @@ describe('首扫起始库位，补扫及重扫料车只读刷新目标和关系�
       .mockResolvedValueOnce({ ...next, bindingSnapshot: 'x'.repeat(63) })
       .mockResolvedValueOnce({ ...next, origin: site('S2') })
       .mockResolvedValueOnce({ ...next, object: car('C8', 5) });
-    for (const code of ['S1', 'S2', 'B1', 'C9', 'C9', 'C9', 'C9', 'C9']) {
+    for (const code of ['S2', 'B1', 'C9', 'C9', 'C9', 'C9', 'C9']) {
       await flow.scan(code);
       expect(flow.notice.value?.error).toBe(true); expect(flow.options.value).toBe(previous);
       expect(flow.replacement.value).toBeNull();
@@ -178,13 +254,14 @@ describe('首扫起始库位，补扫及重扫料车只读刷新目标和关系�
     expect(flow.notice.value?.text).toContain('层级');
   });
 
-  it('清空后只接受新的起始库位，丢弃旧料车、目标和迟到的补扫结果', async () => {
+  it('清空后丢弃旧料车、目标和迟到的补扫结果', async () => {
     const flow = useLogisticsCreation();
     vi.mocked(api.getOptions).mockResolvedValueOnce({ ...original(), requiresVehicleScan: true, object: null });
     await flow.scan('S1');
     let resolve!: (data: LogisticsOptions) => void;
     vi.mocked(api.getOptions).mockReturnValueOnce(new Promise(done => { resolve = done; }));
     const supplement = flow.scan('C2');
+    await vi.waitFor(() => expect(api.getOptions).toHaveBeenCalledWith('S1', 'C2'));
     flow.clear();
     const next = original();
     next.origin = site('S2');
@@ -215,7 +292,7 @@ describe('首扫起始库位，补扫及重扫料车只读刷新目标和关系�
     vi.mocked(api.getOptions).mockRejectedValueOnce(new ApiRequestError('不可查询', status));
     const flow = useLogisticsCreation();
     await flow.scan('S1');
-    expect(flow.hint.value).toBe('请扫描起始库位');
+    expect(flow.hint.value).toBe('请扫描起始库位或料车');
     expect(locations.getContainer).not.toHaveBeenCalled();
     expect(locations.getLocation).not.toHaveBeenCalled();
   });

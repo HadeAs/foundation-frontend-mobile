@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { logisticsApi as api, type CreateLogisticsRequest, type LogisticsOptions, type TaskCreationResponse } from '../logistics';
+import { locationBindingApi } from '../locationBinding';
 import { ApiRequestError } from '../nariRequest';
 import { useLogisticsCreation } from '../../composables/useLogisticsCreation';
 import LogisticsPage from '../../pages/logistics-create/index.vue';
@@ -20,7 +21,11 @@ const receipt = (input: CreateLogisticsRequest): TaskCreationResponse => ({ requ
     container: { ...input.object, version: input.version }, origin: { locationCode: input.originLocationCode, locationName: '起始接驳位' },
     destination: { locationCode: input.destinationLocationCode, locationName: '目标位置' },
     status: 'QUEUED', statusName: '待派送', triggerMode: 'MANUAL', createdTime: '2026-10-12T01:00:00Z' } });
-beforeEach(() => { hooks.show.length = hooks.hide.length = hooks.load.length = 0; vi.stubGlobal('uni', { navigateBack: vi.fn() }); });
+beforeEach(() => {
+  vi.spyOn(locationBindingApi, 'getContainer').mockImplementation(async code => ({
+    container: { ...snapshot().object, containerCode: code }, eligibility: { allowed: true }
+  }));
+  hooks.show.length = hooks.hide.length = hooks.load.length = 0; vi.stubGlobal('uni', { navigateBack: vi.fn() }); });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('quick vehicle dispatch', () => {
@@ -77,7 +82,7 @@ describe('quick vehicle dispatch', () => {
     await flow.retry();
     expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
     expect(flow.pending.value).toBeNull(); expect(flow.options.value).toBeNull();
-    expect(flow.hint.value).toBe('请扫描起始库位');
+    expect(flow.hint.value).toBe('请扫描起始库位或料车');
   });
   it.each(['id', 'task id', 'task version', 'container version', 'stale container', 'brand', 'type', 'origin', 'destination', 'status', 'time', 'trigger', 'pending'])('retains the page and original UUID on an invalid creation receipt: %s', async field => {
     vi.spyOn(api, 'getOptions').mockResolvedValue(snapshot()); const create = vi.spyOn(api, 'create').mockImplementation(async input => {
@@ -145,7 +150,7 @@ describe('quick vehicle dispatch', () => {
       firstInput.vm.$emit('update:modelValue', 'KW-1');
       await flushPromises();
       expect(wrapper.getComponent(ScanInput).props('modelValue')).toBe('');
-      expect(wrapper.getComponent(ScanInput).props('placeholder')).toBe('可重扫新的料车');
+      expect(wrapper.getComponent(ScanInput).props('placeholder')).toBe('可重扫库位或料车');
       expect(wrapper.findAll('.target')).toHaveLength(1);
       expect(wrapper.get('.storage-heading').text()).toContain('入库功能区');
       expect(wrapper.get('.target').text()).toContain('DEST-1');
@@ -171,6 +176,31 @@ describe('quick vehicle dispatch', () => {
       expect(wrapper.find('.targets').exists()).toBe(false);
       expect(wrapper.get('.source').text()).not.toMatch(/CAR-2|KW-1/);
     } finally { wrapper.unmount(); }
+  });
+  it('未绑定车改扫已绑定车时提示更换料车，确认后带出库位和目标，不自动发单', async () => {
+    const bound = snapshot();
+    vi.spyOn(api, 'getOptions').mockRejectedValueOnce(new ApiRequestError('料车未绑定库位', 400)).mockResolvedValue(bound);
+    vi.mocked(locationBindingApi.getContainer)
+      .mockResolvedValueOnce({ container: { ...bound.object, containerCode: 'CAR-0' }, eligibility: { allowed: true } })
+      .mockResolvedValueOnce({ container: { ...bound.object, location: bound.origin }, eligibility: { allowed: true } });
+    const create = vi.spyOn(api, 'create');
+    const page = mount(LogisticsPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
+    try {
+      hooks.show.forEach(fn => fn());
+      const scan = async (code: string) => { page.getComponent(ScanInput).vm.$emit('scan', code); await flushPromises(); };
+      await scan('CAR-0');
+      expect(page.get('.source').text()).toContain('CAR-0');
+      expect(page.getComponent(ScanInput).props('placeholder')).toBe('请补扫起始库位');
+      await scan('CAR-1');
+      expect(page.get('.dialog .title').text()).toBe('是否更换料车？');
+      expect(page.get('.dialog').text()).not.toContain('原起始库位');
+      expect(page.get('.source').text()).toContain('CAR-0');
+      await page.get('.dialog .primary').trigger('tap');
+      expect(page.get('.source').text()).toContain('KW-1');
+      expect(page.get('.source').text()).toContain('CAR-1');
+      expect(page.get('.target').text()).toContain('DEST-1');
+      expect(create).not.toHaveBeenCalled();
+    } finally { page.unmount(); }
   });
   it('长目标列表独立滚动，从列表末尾切换楼层后回到开头，滑动不发单', async () => {
     const data = snapshot();
@@ -226,19 +256,57 @@ describe('quick vehicle dispatch', () => {
       expect(create.mock.lastCall?.[0]).toMatchObject({ object: { containerCode: 'CAR-1' }, destinationLocationCode: 'DEST-2' });
     } finally { page.unmount(); }
   });
-  it('发货跳转仅提示发货料车，扫描后才查目标，息屏不重查', async () => {
+  it('未绑库位的发货料车只需补扫起点，点选目标后带发货单与最新快照提交', async () => {
+    const data = snapshot();
+    vi.mocked(locationBindingApi.getContainer).mockResolvedValueOnce({ container: data.object, eligibility: { allowed: true } })
+      .mockRejectedValueOnce(new ApiRequestError('未找到容器', 404));
+    const get = vi.spyOn(api, 'getOptions').mockRejectedValueOnce(new ApiRequestError('未绑定起点', 400))
+      .mockResolvedValue({ ...data, bindingSnapshot: 'S'.repeat(64) });
+    const create = vi.spyOn(api, 'create').mockImplementation(async input => receipt(input));
+    const page = mount(LogisticsPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
+    try {
+      hooks.load.forEach(fn => fn({ scanCode: 'CAR-1', shippingNo: 'SHIP-1' }));
+      hooks.show.forEach(fn => fn()); await flushPromises();
+      expect(page.getComponent(ScanInput).props('placeholder')).toBe('请补扫起始库位');
+      expect(page.get('.source').text()).toContain('CAR-1');
+      expect(page.find('.target').exists()).toBe(false);
+      page.getComponent(ScanInput).vm.$emit('scan', 'KW-1'); await flushPromises();
+      expect(get.mock.calls).toEqual([['CAR-1'], ['KW-1', 'CAR-1']]);
+      expect(create).not.toHaveBeenCalled();
+      await page.get('.target').trigger('tap'); await flushPromises();
+      expect(create.mock.calls[0][0]).toMatchObject({ shippingNo: 'SHIP-1', originLocationCode: 'KW-1', bindingSnapshot: 'S'.repeat(64) });
+    } finally { page.unmount(); }
+  });
+
+  it('发货自动查询仅接受对应车号，误匹配库位时允许重新扫码换车且不串用原发货单', async () => {
+    const get = vi.spyOn(api, 'getOptions').mockResolvedValue(snapshot());
+    const create = vi.spyOn(api, 'create').mockImplementation(async input => receipt(input));
+    const page = mount(LogisticsPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
+    try {
+      hooks.load.forEach(fn => fn({ scanCode: 'KW-1', shippingNo: 'SHIP-1' }));
+      hooks.show.forEach(fn => fn()); await flushPromises();
+      expect(page.text()).toContain('与发货料车不一致');
+      expect(page.find('.target').exists()).toBe(false);
+      page.getComponent(ScanInput).vm.$emit('scan', 'CAR-1'); await flushPromises();
+      expect(get.mock.calls).toEqual([['KW-1'], ['CAR-1']]);
+      expect(page.text()).toContain('不关联原发货单');
+      await page.get('.target').trigger('tap'); await flushPromises();
+      expect(create.mock.calls[0][0]).not.toHaveProperty('shippingNo');
+    } finally { page.unmount(); }
+  });
+
+  it('发货跳转自动按车号查起点和目标，息屏不重查，点选后关联发货单', async () => {
     const get = vi.spyOn(api, 'getOptions').mockResolvedValue(snapshot());
     const create = vi.spyOn(api, 'create').mockImplementation(async input => receipt(input));
     const wrapper = mount(LogisticsPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
     try {
       hooks.load.forEach(fn => fn({ scanCode: 'CAR-1', shippingNo: 'SHIP-1' }));
       hooks.show.forEach(fn => fn()); await flushPromises();
-      expect(get).not.toHaveBeenCalled();
-      expect(wrapper.get('.source').text()).toContain('发货料车CAR-1');
-      expect(wrapper.getComponent(ScanInput).props('placeholder')).toBe('请扫描起始库位');
-      expect(wrapper.find('.target').exists()).toBe(false);
-      wrapper.getComponent(ScanInput).vm.$emit('scan', 'KW-1'); await flushPromises();
-      expect(get).toHaveBeenCalledWith('KW-1');
+      expect(get.mock.calls).toEqual([['CAR-1']]);
+      expect(wrapper.get('.source').text()).toContain('CAR-1');
+      expect(wrapper.get('.source').text()).toContain('KW-1');
+      expect(wrapper.getComponent(ScanInput).props('placeholder')).toBe('可重扫库位或料车');
+      expect(wrapper.find('.target').exists()).toBe(true);
       expect(create).not.toHaveBeenCalled();
       hooks.hide.forEach(fn => fn()); hooks.show.forEach(fn => fn()); await flushPromises();
       expect(get).toHaveBeenCalledOnce();

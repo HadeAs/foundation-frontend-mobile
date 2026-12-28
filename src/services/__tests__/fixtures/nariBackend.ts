@@ -822,10 +822,11 @@ function mockData(path: string, method: string, data: Record<string, unknown>): 
     const contents = boxContents(box.containerCode);
     return { box, sourceSystem: 'LES', materials: contents.materials, totalQuantity: contents.materialQuantity };
   }
-  if (method === 'GET' && path === `${prefix}/receiving/application-scan`) {
-    throw new MockHttpError('未找到对应箱或缴库申请', 404);
-  }
   if (method === 'GET' && path === `${prefix}/receiving/tasks`) {
+    if (data.scope === 'APPLICATION') {
+      const { object } = receivingResult(data.scanCode);
+      return { object, boxes: [], totalMaterialQuantity: 0, applicationChoices: [] };
+    }
     if (Object.keys(data).some((key) => !['scanCode', 'taskId'].includes(key))) throw new Error('接收查询仅接收 scanCode 及可选 taskId');
     return receivingResult(data.scanCode, data.taskId);
   }
@@ -935,7 +936,7 @@ function mockData(path: string, method: string, data: Record<string, unknown>): 
     const code = data.scanCode;
     const candidates: LocationContainer[] = vehicles.filter((item) => item.containerCode === code);
     if (typeof code === 'string' && boxes[code]) candidates.push(boxes[code].box);
-    if (!candidates.length) throw new Error('载具或箱子编码不存在');
+    if (!candidates.length) throw new MockHttpError('载具或箱子编码不存在', 404);
     if (candidates.length !== 1) throw new Error('该编码匹配多个容器，无法唯一识别');
     const container = candidates[0];
     const reason = containerReason(container);

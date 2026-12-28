@@ -12,10 +12,12 @@ import { useReceiving } from '../../composables/useReceiving';
 import MaterialRows from '../../components/MaterialRows.vue';
 
 const flow = useReceiving();
-const { release, pending, pendingConfirmation, storageError, application, recheck, result: object, showBoxes, materials, detail, confirmingClear, unresolvedCode, remark, busy, disabled, canReceive, canClearWms, notice, notify, clear, resume, scan, openMaterials, closeMaterials, askClearWms, cancelClearWms, submit } = flow;
+const { release, pending, pendingConfirmation, storageError, application, review, canReview, checkPending, closeReview, acknowledgeReview, result: object, showBoxes, materials, detail, confirmingClear, selection, chooseApplication, closeSelection, retiredRequest, remark, busy, disabled, canReceive, canClearWms, notice, notify, clear, resume, scan, openMaterials, closeMaterials, askClearWms, cancelClearWms, submit } = flow;
 const displayedPending = computed(() => pendingConfirmation.value || pending.value);
 const batch = computed(() => pendingConfirmation.value?.input.batch);
 const retryHint = computed(() => {
+  if (retiredRequest.value) return '旧版整单请求不能直接重发，请查询原申请并核实处理结果。';
+  if (pendingConfirmation.value?.input.conflict) return '请重新查询并核对原申请。结果待核查时请保留原请求。';
   const ids = pendingConfirmation.value?.input.pendingBoxDetailIds;
   if (ids) return `本次接收 ${ids.length} 箱，重试将沿用原申请版本及全部待收箱。`;
   if (!batch.value) return;
@@ -24,47 +26,41 @@ const retryHint = computed(() => {
 });
 const confirmLabel = computed(() => {
   if (batch.value && busy.value) return `接收中（${batch.value.position}/${batch.value.total}）`;
+  if (retiredRequest.value) return '原请求待核实';
   if (pendingConfirmation.value) return '重试接收';
   return application.value ? `确认接收（${application.value.pendingBoxCount} 箱）` : '确认接收';
 });
 const boxStates = { PENDING: '待接收', RECEIVED: '已接收', NOT_SHELVED: '不予上架' };
-const direct = computed(() => !!(application.value || recheck.value || object.value?.task?.applicationId || pendingConfirmation.value?.input.applicationId));
-const location = computed(() => object.value?.task?.location ?? (direct.value ? object.value?.object.location : undefined));
+const direct = computed(() => !pending.value && !object.value?.task?.taskId && !pendingConfirmation.value?.input.taskId);
+const location = computed(() => object.value?.task?.location);
 const contentStateNames = { UNKNOWN: '未确认', EMPTY: '已确认空载', LOADED: '已确认非空' };
 const input = ref('');
 const isActive = useScanPageLifecycle(flow, input);
-let listScanCode = '';
 onLoad(query => {
   if (typeof query?.applicationId === 'string' && typeof query.scanCode === 'string') {
-    listScanCode = query.scanCode;
     void scan(query.scanCode, query.applicationId);
   }
 });
-function selectApplication() {
-  if (unresolvedCode.value && unresolvedCode.value === listScanCode) { uni.navigateBack(); return; }
-  if (unresolvedCode.value) uni.redirectTo({ url: `/pages/pending-receiving/index?scanCode=${encodeURIComponent(unresolvedCode.value)}`,
-    fail: () => notify('无法打开缴库待接收，请重试', true) });
-}
 async function handleScan(value: string) {
   if (!isActive() || disabled.value) return;
   input.value = '';
-  const current = object.value;
-  const code = value.trim();
-  const inScope = current?.task?.object.containerCode === code || current?.boxes.some(box => box.boxCode === code);
-  const sameApplication = application.value?.boxes.some(box => box.boxCode === code);
-  await scan(code, sameApplication ? application.value?.applicationId : inScope ? current?.task?.applicationId : undefined);
+  await scan(value.trim());
 }
 usePdaScanner(handleScan);
 const { reset: resetKeyboard } = useKeyboardScanner(handleScan, disabled);
 function clearPage() { if (!disabled.value) { clear(); input.value = ''; resetKeyboard(); } }
 function goBack() { if (!busy.value) uni.navigateBack(); }
-onBackPress(() => release.writing.value);
+onBackPress(() => {
+  if (selection.value) { closeSelection(); return true; }
+  if (review.value) { closeReview(); return true; }
+  return release.writing.value;
+});
 </script>
 
 <template>
   <view class="app-page receiving-page">
     <view class="app-nav">
-      <button class="nav-back" :disabled="busy || !!detail || confirmingClear" @tap="goBack">‹ 返回</button>
+      <button class="nav-back" :disabled="busy || !!detail || confirmingClear || !!selection || !!review" @tap="goBack">‹ 返回</button>
       <view class="app-nav__title">缴库接收</view><view />
     </view>
     <OperationNotice :text="notice?.text" :error="notice?.error" />
@@ -73,14 +69,14 @@ onBackPress(() => release.writing.value);
         @scan="handleScan" @error="notify($event, true)" />
       <view v-if="application" class="card object-card">
         <view class="card-heading"><text>接收信息</text><text class="tag">按单接收</text></view>
-        <view class="info"><text>申请单号</text><text>{{ application.applicationNo || '—' }}</text></view>
-        <view class="info"><text>扫描箱码</text><text>{{ application.scanCode }}</text></view>
-        <view class="info"><text>待接收料箱</text><text>{{ application.pendingBoxCount }} / {{ application.totalBoxCount }} 箱</text></view>
+        <view class="info"><text>申请单号</text><text>{{ application.task.applicationNo || '—' }}</text></view>
+        <view class="info"><text>{{ application.object.containerType === 'BOX' ? '扫描箱码' : '扫描车码' }}</text><text>{{ application.object.containerCode }}</text></view>
+        <view class="info"><text>待接收料箱</text><text>{{ application.pendingBoxCount }} / {{ application.task.totalBoxCount }} 箱</text></view>
         <view class="info"><text>待接收物料</text><text>{{ application.pendingMaterialQuantity }} / {{ application.totalMaterialQuantity }} 件</text></view>
       </view>
       <view v-else-if="object" class="card object-card">
         <view class="card-heading"><text>接收信息</text><text class="tag">{{ object.object.containerType === 'VEHICLE' ? '载具' : '料箱' }}</text></view>
-        <view class="info"><text>{{ direct ? '申请单号' : '任务号' }}</text><text>{{ (direct ? object.task?.applicationNo : object.task?.taskNo) || '—' }}</text></view>
+        <view class="info"><text>任务号</text><text>{{ object.task?.taskNo || '—' }}</text></view>
         <view class="info"><text>对象编号</text><text>{{ object.object.containerCode }}</text></view>
         <view class="info"><text>来源位置</text><text>{{ location ? location.locationCode + ' · ' + location.locationName : '—' }}</text></view>
         <view v-if="batch" class="info"><text>本次进度</text><text>已接收 {{ batch.position - 1 }}/{{ batch.total }} 箱</text></view>
@@ -91,21 +87,20 @@ onBackPress(() => release.writing.value);
       <view v-if="busy" class="processing" role="status">处理中…</view>
     </view>
     <view class="content">
-      <PendingSubmission v-if="storageError || (displayedPending && !busy)"
-        :code="displayedPending?.input.object.containerCode" :request-id="displayedPending?.input.requestId"
-        :hint="retryHint" :reason="displayedPending?.reason" :storage-error="storageError" :busy="busy" @reload="resume" />
-      <view v-else-if="recheck" class="card empty">接收范围已变化
-        <view class="empty-hint">{{ recheck.scanCode }} · 请重新核对待接收箱</view>
-        <button :disabled="disabled" @tap="scan(recheck.scanCode, recheck.applicationId)">重新查询</button>
-      </view>
+      <template v-if="storageError || (displayedPending && !busy)">
+        <PendingSubmission :code="displayedPending?.input.object.containerCode" :request-id="displayedPending?.input.requestId"
+          :hint="retryHint" :reason="displayedPending?.reason" :storage-error="storageError" :busy="busy" @reload="resume" />
+        <button v-if="canReview" class="recheck" @tap="checkPending">重新查询</button>
+      </template>
       <view v-else-if="application" class="card list-card">
-        <view class="card-heading"><text>申请料箱</text><text>共 {{ application.totalBoxCount }} 箱</text></view>
+        <view v-if="application.object.containerType === 'VEHICLE'" class="vehicle-hint">本单可能包含车外料箱，请逐箱核对实物</view>
+        <view class="card-heading"><text>申请料箱</text><text>共 {{ application.task.totalBoxCount }} 箱</text></view>
         <scroll-view class="list-scroll" scroll-y :show-scrollbar="true">
           <view class="box-rows">
-            <view v-if="!application.allowed" class="blocked">{{ application.reason || '当前申请不可接收' }}</view>
+            <view v-if="!application.task.eligibility.allowed" class="blocked">{{ application.task.eligibility.reason || '当前申请不可接收' }}</view>
             <button v-for="box in application.boxes" :key="box.warehouseRecordBoxId" class="box-row" :disabled="disabled" @tap="openMaterials(box.boxCode)">
               <view class="box-body">
-                <view>{{ box.boxCode }}<text v-if="application.scanCode === box.boxCode" class="tag scanned">已扫</text></view>
+                <view>{{ box.boxCode }}<text v-if="application.object.containerType === 'BOX' && application.object.containerCode === box.boxCode" class="tag scanned">已扫</text></view>
                 <view class="secondary"><text :class="{ 'pending-status': box.status === 'PENDING' }">{{ boxStates[box.status] }}</text> · {{ box.materialQuantity }} 件物料</view>
               </view>
               <text class="box-action">查看物料 ›</text>
@@ -114,7 +109,6 @@ onBackPress(() => release.writing.value);
         </scroll-view>
       </view>
       <view v-else-if="!object" class="card empty">请扫描箱子或载具<view class="empty-hint">查询当前待接收范围</view>
-        <button v-if="unresolvedCode" @tap="selectApplication">从清单选择申请</button>
       </view>
       <view v-else-if="!object.task" class="card empty">当前{{ object.object.containerType === 'BOX' ? '箱子' : '载具' }}无接收任务<view class="empty-hint">请核对编码或扫描其他容器</view></view>
       <view v-else class="card list-card">
@@ -140,6 +134,28 @@ onBackPress(() => release.writing.value);
         <button :disabled="disabled" @tap="clearPage">清空页面</button>
         <button v-if="!direct" class="danger" :disabled="!canClearWms" @tap="askClearWms">{{ pending ? '重试原清理请求' : '清空WMS历史' }}</button>
         <button class="primary" :disabled="!canReceive" @tap="submit()">{{ confirmLabel }}</button>
+      </view>
+    </view>
+    <view v-if="selection" class="modal-mask">
+      <view class="modal" role="dialog" aria-modal="true" aria-label="选择缴库申请">
+        <view class="modal-title">选择缴库申请</view>
+        <view class="choice-hint">{{ selection.object.containerCode }} 匹配到 {{ selection.choices.length }} 张申请，请选择一张核对</view>
+        <scroll-view scroll-y class="choices">
+          <button v-for="item in selection.choices" :key="item.applicationId" class="choice" @tap="chooseApplication(item.applicationId)">
+            <text>{{ item.applicationNo }}</text><text>›</text>
+          </button>
+        </scroll-view>
+        <button @tap="closeSelection">取消</button>
+      </view>
+    </view>
+    <view v-if="review" class="modal-mask">
+      <view class="modal" role="dialog" aria-modal="true" aria-label="核实原接收请求">
+        <view class="modal-title">核实原接收请求</view>
+        <view class="modal-content">请求标识 {{ review.requestId }}。{{ review.summary }}。当前范围不能证明原请求是否成功。请按请求标识核实后台处理结果，只有确认原请求已结束后才能清除本地记录。此操作不会提交接收。</view>
+        <view class="modal-actions">
+          <button @tap="closeReview">保留请求</button>
+          <button class="danger" @tap="acknowledgeReview">已核实，清除记录</button>
+        </view>
       </view>
     </view>
     <view v-if="confirmingClear" class="modal-mask">
@@ -188,6 +204,12 @@ button:focus-visible { outline: 2px solid #0d9496; outline-offset: 2px; }
 .tag { font-size: 22rpx; padding: 4rpx 10rpx; border-radius: 6rpx; color: #087779; background: #e6f6f6; flex-shrink: 0; font-weight: normal; }
 .scanned { display: inline-block; margin-left: 10rpx; vertical-align: middle; }
 .pending-status { color: #087779; font-weight: 600; }
+.vehicle-hint { flex-shrink: 0; padding: 12rpx 16rpx; color: #83510b; background: #fff7e6; font-size: 24rpx; }
+.choice-hint { color: #47686f; font-size: 25rpx; margin-top: 12rpx; overflow-wrap: anywhere; }
+.choices { min-height: 0; max-height: 44vh; margin: 18rpx 0; }
+.choice { display: flex; align-items: center; justify-content: space-between; text-align: left; color: #087779; gap: 12rpx; border: 0; border-bottom: 1px solid #dfebed; border-radius: 0; height: auto; min-height: 88rpx; line-height: 1.4; }
+.choice text:first-child { overflow-wrap: anywhere; min-width: 0; }
+.recheck { flex-shrink: 0; }
 .blocked { padding: 12rpx 0; font-size: 24rpx; color: #a32626; overflow-wrap: anywhere; }
 .empty { padding: 52rpx 20rpx; text-align: center; color: #748d93; font-size: 28rpx; }
 .empty-hint { margin-top: 16rpx; font-size: 24rpx; }

@@ -11,19 +11,19 @@ function validLocation(value: LocationSummary | undefined) {
     [value.locationType, value.floorCode, value.floorName, value.areaCode, value.areaName].every(optionalText);
 }
 
-function validVehicle(value: LocationContainer | undefined) {
+export function validVehicle(value: LocationContainer | undefined) {
   return value?.containerType === 'VEHICLE' && validCode(value.containerCode) && validVersion(value.version) && optionalText(value.containerName) &&
     (value.contentState === undefined || ['UNKNOWN', 'EMPTY', 'LOADED'].includes(value.contentState)) &&
     (value.runtimeUsage === undefined || ['MATERIAL', 'FIXTURE'].includes(value.runtimeUsage)) &&
     (value.location === undefined || validLocation(value.location));
 }
 
-type RouteOptions = Omit<SiteLogisticsOptions, 'returnLineSideEligibility'>;
+export type RouteOptions = Omit<SiteLogisticsOptions, 'returnLineSideEligibility'>;
 
 // The returned vehicle may still occupy a different site until task creation commits.
-export function checkOptions(result: RouteOptions, code: string, vehicleCode?: string, fromApplication = false) {
+export function checkOptions(result: RouteOptions, code: string, vehicleCode?: string) {
   if (result?.object?.containerType === 'BOX') throw new Error('起始库位已绑定料箱，请扫描其他库位');
-  if (!fromApplication && result?.object?.containerCode === code) throw new Error('请先扫描起始库位，不能先扫料车或料箱');
+  if (result?.object?.containerCode === code) throw new Error('起始库位与料车编码相同，请核实后重新扫描');
   if (!result || !validLocation(result.origin) || !['STANDARD', 'HIKVISION'].includes(result.vendor) ||
       result.taskType !== 'GENERAL' || !Array.isArray(result.destinations) || typeof result.requiresVehicleScan !== 'boolean' ||
       typeof result.eligibility?.allowed !== 'boolean' ||
@@ -31,14 +31,11 @@ export function checkOptions(result: RouteOptions, code: string, vehicleCode?: s
       (!result.eligibility.allowed && !result.requiresVehicleScan && !result.eligibility.reason))
     throw new Error('物流任务信息不完整，请重新扫描起始库位');
   const { object, origin, bindingSnapshot } = result;
-  if (fromApplication) {
-    if (object?.containerCode !== code || origin.locationCode === code)
-      throw new Error('返回的料车与本次缴库申请不一致，请核实后重新扫描');
-  } else if (origin.locationCode !== code) {
+  if (origin.locationCode !== code) {
     throw new Error('起始库位与扫码信息不一致，请重新扫描起始库位');
   }
   if (result.requiresVehicleScan) {
-    if (object != null || vehicleCode || fromApplication)
+    if (object != null || vehicleCode)
       throw new Error('待补扫状态与起始库位或料车不一致，请重新扫描');
   } else if (!object || !validVehicle(object) || (vehicleCode && object.containerCode !== vehicleCode) ||
       (!vehicleCode && object.location && object.location.locationCode !== origin.locationCode)) {

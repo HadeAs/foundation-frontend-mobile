@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import OperationNotice from '../../components/OperationNotice.vue';
 import { ref } from 'vue';
-import { onLoad } from '@dcloudio/uni-app';
+import { onBackPress, onLoad } from '@dcloudio/uni-app';
+import TransportReplacement from '../../components/TransportReplacement.vue';
 import ScanInput from '../../components/ScanInput.vue';
 import { useScanPageLifecycle } from '../../composables/useScanPageLifecycle';
 import { useKeyboardScanner } from '../../composables/useKeyboardScanner';
@@ -12,14 +13,16 @@ import LocationCascade from '../../components/LocationCascade.vue';
 import { locationPath } from '../../services/logistics';
 
 const flow = useWarehouseLogistics();
-const { origin, vehicle, loadDetails, pending, needsRefresh, refresh, hint, destination, candidates, choosing, detail, busy, disabled, canSubmit, notice, notify, clear, scan, openChoice, closeChoice, choose, openMaterials, closeMaterials, submit } = flow;
+const { origin, vehicle, replacement, cancelReplacement, confirmReplacement, loadDetails, pending, needsRefresh, refresh, hint, destination, candidates, choosing, detail, busy, disabled, canSubmit, notice, notify, clear, scan, openChoice, closeChoice, choose, openMaterials, closeMaterials, submit } = flow;
 const input = ref('');
+const scanRevision = ref(0);
 const isActive = useScanPageLifecycle(flow, input);
 onLoad(query => {
   if (typeof query?.vehicleCode === 'string' && query.vehicleCode) void scan(query.vehicleCode, true);
 });
 async function handleScan(value: string) {
   if (!isActive() || disabled.value) return;
+  scanRevision.value++;
   input.value = '';
   await scan(value);
 }
@@ -27,6 +30,12 @@ usePdaScanner(handleScan);
 const { reset: resetKeyboard } = useKeyboardScanner(handleScan, disabled);
 function clearPage() { if (isActive() && !disabled.value) { clear(); input.value = ''; resetKeyboard(); } }
 function goBack() { if (isActive() && !disabled.value) uni.navigateBack(); }
+onBackPress(() => {
+  if (replacement.value) { cancelReplacement(); return true; }
+  if (choosing.value) { closeChoice(); return true; }
+  if (detail.value) { closeMaterials(); return true; }
+  return busy.value;
+});
 </script>
 
 <template>
@@ -37,14 +46,18 @@ function goBack() { if (isActive() && !disabled.value) uni.navigateBack(); }
     </view>
     <OperationNotice :text="notice?.text" :error="notice?.error" />
     <view class="scan-top">
-      <ScanInput v-model="input" :placeholder="hint" :disabled="disabled" show-scan-button compact inline-errors
+      <ScanInput :key="scanRevision" v-model="input" :placeholder="hint" :disabled="disabled" show-scan-button compact inline-errors
         @scan="handleScan" @error="notify($event, true)" />
-      <view v-if="origin" class="card object-card">
-        <view class="info"><text>起始库位</text><text>{{ origin.locationCode }} · {{ origin.locationName }}</text></view>
+      <view v-if="origin || vehicle" class="card object-card">
         <view class="info vehicle-row">
-          <view>载具<text class="tag">{{ vehicle ? '可重扫' : '待补扫' }}</text></view>
+          <view>起始库位<text v-if="!pending" class="tag">{{ origin ? '可重扫' : '待补扫' }}</text></view>
+          <text v-if="origin">{{ origin.locationCode }} · {{ origin.locationName }}</text>
+          <text v-else>请补扫起始库位</text>
+        </view>
+        <view class="info vehicle-row">
+          <view>料车<text v-if="!pending" class="tag">{{ vehicle ? '可重扫' : '待补扫' }}</text></view>
           <text v-if="vehicle">{{ vehicle.containerCode }}{{ vehicle.containerName ? ' · ' + vehicle.containerName : '' }}</text>
-          <text v-else>请补扫载具</text>
+          <text v-else>请补扫料车</text>
         </view>
         <view v-if="vehicle" class="info"><text>实际内容</text><text>{{ vehicle.contentState === 'EMPTY' ? '已确认空载' : vehicle.contentState === 'LOADED' ? '已确认非空' : '未确认' }}</text></view>
         <view v-if="loadDetails" class="info"><text>关联物料</text><text>{{ loadDetails.totalMaterialQuantity }} 件</text></view>
@@ -59,10 +72,13 @@ function goBack() { if (isActive() && !disabled.value) uni.navigateBack(); }
       <view v-if="busy" class="processing" role="status">处理中…</view>
       <view v-else-if="pending" class="processing" role="status">任务创建结果待核实，请重试原请求</view>
       <view v-else-if="needsRefresh" class="processing" role="status">请刷新目标后重新选择</view>
-      <view v-else-if="origin && !vehicle" class="processing">可预选目标地点，补扫载具后再确认发起</view>
+      <view v-else-if="origin && !vehicle" class="processing">可预选目标地点，补扫料车后再确认发起</view>
     </view>
     <view class="content">
-      <view v-if="!origin" class="card empty">请先扫描起始库位<view class="empty-hint">识别库位后可补扫或重扫载具</view></view>
+      <view v-if="!origin" class="card empty">
+        {{ vehicle ? '料车尚未绑定库位' : '请先扫描起始库位或料车' }}
+        <view class="empty-hint">{{ vehicle ? '补扫起始库位后显示目标地点和关联料箱' : '已绑定时自动带出另一项，未绑定时请补扫' }}</view>
+      </view>
       <view v-else-if="loadDetails" class="card list-card">
         <view class="card-heading"><text>关联料箱</text><text>{{ loadDetails.boxes.length }} 箱</text></view>
         <scroll-view :key="loadDetails.object.containerCode + ':' + loadDetails.object.version" class="list-scroll" scroll-y :show-scrollbar="true">
@@ -81,6 +97,8 @@ function goBack() { if (isActive() && !disabled.value) uni.navigateBack(); }
       <button v-if="needsRefresh" class="primary" :disabled="disabled" @tap="refresh">刷新目标</button>
       <button v-else class="primary" :disabled="pending ? busy : !canSubmit" @tap="submit">{{ pending && !busy ? '重试原请求' : '确认发起' }}</button>
     </view>
+    <TransportReplacement v-if="replacement" :site="origin?.locationCode || ''" :vehicle="vehicle" :replacement="replacement"
+      @cancel="cancelReplacement" @confirm="confirmReplacement" />
     <LocationCascade v-if="choosing" by-storage title="选择目标地点" :locations="candidates" :selected="destination" @confirm="choose" @cancel="closeChoice" />
     <view v-if="detail" class="modal-mask">
       <view class="modal detail-modal" role="dialog" aria-modal="true" aria-label="箱内物料">

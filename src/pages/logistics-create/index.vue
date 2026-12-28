@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { onBackPress, onLoad } from '@dcloudio/uni-app';
 import OperationNotice from '../../components/OperationNotice.vue';
+import TransportReplacement from '../../components/TransportReplacement.vue';
 import ScanInput from '../../components/ScanInput.vue';
 import { useScanPageLifecycle } from '../../composables/useScanPageLifecycle';
 import { useKeyboardScanner } from '../../composables/useKeyboardScanner';
@@ -42,7 +43,7 @@ function updateSearch(event: Event) {
 }
 onLoad((query) => {
   if (typeof query?.scanCode === 'string' && typeof query.shippingNo === 'string') {
-    setShipment(query.scanCode, query.shippingNo);
+    if (setShipment(query.scanCode, query.shippingNo)) void scan(query.scanCode, true);
   }
 });
 function goBack() { if (!busy.value && !replacement.value) uni.navigateBack(); }
@@ -64,12 +65,12 @@ onBackPress(() => {
         @scan="handleScan" @error="notify($event, true)" />
       <view class="card source">
         <view class="info">
-          <view>起始库位</view>
-          <text :class="{ vacant: !site }">{{ site || '待扫描' }}</text>
+          <view>起始库位<text v-if="site && !pending" class="tag">可重扫</text></view>
+          <text :class="{ vacant: !site }">{{ site || (vehicle ? '待补扫' : '待扫描') }}</text>
         </view>
         <view class="info">
-          <view>料车<text v-if="paired && !pending" class="tag">可重扫</text></view>
-          <text :class="{ vacant: !vehicle }">{{ vehicle?.containerCode || (site ? '待补扫' : '待识别') }}</text>
+          <view>料车<text v-if="vehicle && !pending" class="tag">可重扫</text></view>
+          <text :class="{ vacant: !vehicle }">{{ vehicle?.containerCode || (site ? '待补扫' : '待扫描') }}</text>
         </view>
         <view v-if="shipment && !vehicle" class="info">
           <view>发货料车</view><text>{{ shipment.vehicleCode }}</text>
@@ -77,7 +78,7 @@ onBackPress(() => {
         <view v-if="prompt" class="prompt">{{ prompt }}</view>
       </view>
       <view class="heading">
-        <text>{{ needsRefresh ? '请刷新目标' : site && !vehicle ? '可预选目标，补扫料车后再发起' : '选择目标地标后立即发起运输' }}</text>
+        <text>{{ needsRefresh ? '请刷新目标' : !site ? '目标地标' : !vehicle ? '可预选目标，补扫料车后再发起' : '选择目标地标后立即发起运输' }}</text>
         <text v-if="candidates.length">共 {{ visible.length }} 个</text>
       </view>
       <view v-if="pending" class="card status" role="status">
@@ -117,7 +118,7 @@ onBackPress(() => {
       </view>
       <view v-else class="card empty">
         <view>{{ busy ? '处理中…' : hint }}</view>
-        <view v-if="!busy" class="empty-hint">扫描库位后显示可达目标，未带出料车时请补扫</view>
+        <view v-if="!busy" class="empty-hint">{{ vehicle ? '补扫起始库位后显示可选目标地标' : '已绑定时自动带出另一项，未绑定时请补扫' }}</view>
       </view>
     </view>
     <view class="footer">
@@ -125,21 +126,8 @@ onBackPress(() => {
       <button v-else :disabled="disabled" @tap="clearPage">清空页面</button>
       <button v-if="needsRefresh" class="primary" :disabled="disabled" @tap="refresh">刷新目标</button>
     </view>
-    <view v-if="replacement" class="shade" @touchmove.stop.prevent>
-      <view class="dialog card" role="dialog" aria-modal="true" aria-label="是否更换料车">
-        <view class="title">是否更换料车？</view>
-        <view class="body">
-          <view class="info"><text>起始库位</text><text>{{ site }}</text></view>
-          <view class="info"><text>当前料车</text><text>{{ vehicle?.containerCode }}</text></view>
-          <view class="info"><text>新料车</text><text>{{ replacement.containerCode }}</text></view>
-          <view class="explain">确认后更新本次料车和可选目标，发起运输时才处理车位关系。</view>
-        </view>
-        <view class="actions">
-          <button @tap="cancelReplacement">取消</button>
-          <button class="primary" @tap="confirmReplacement">确认更换</button>
-        </view>
-      </view>
-    </view>
+    <TransportReplacement v-if="replacement" :site="site" :vehicle="vehicle" :replacement="replacement"
+      @cancel="cancelReplacement" @confirm="confirmReplacement" />
   </view>
 </template>
 
@@ -191,14 +179,7 @@ button:focus-visible { outline: 2px solid #0d9496; outline-offset: -2px; }
 .target > view { min-width: 0; margin-right: auto; }
 .target > text { flex-shrink: 0; color: #087779; font-size: 24rpx; }
 .meta { color: #536f75; font-size: 24rpx; font-weight: 400; margin-top: 4rpx; }
-.footer, .actions { flex-shrink: 0; display: flex; gap: 12rpx; padding: 14rpx 20rpx calc(14rpx + env(safe-area-inset-bottom)); }
-.footer button, .actions button { flex: 1; }
+.footer { flex-shrink: 0; display: flex; gap: 12rpx; padding: 14rpx 20rpx calc(14rpx + env(safe-area-inset-bottom)); }
+.footer button { flex: 1; }
 .primary { color: white; background: #0d9496; border-color: #0d9496; }
-.shade { position: fixed; inset: 0; z-index: 50; background: #163b4166; display: flex; align-items: center; justify-content: center; }
-.dialog { width: calc(100% - 44rpx); max-height: 80vh; display: flex; flex-direction: column; border-radius: 20rpx; }
-.title { font-size: 28rpx; font-weight: 600; padding: 18rpx 20rpx; border-bottom: 1px solid #dfebed; }
-.body { padding: 12rpx 20rpx; overflow-y: auto; }
-.body .info { min-height: 44rpx; font-size: 24rpx; }
-.body .info text:last-child { font-size: 24rpx; }
-.explain { margin: 20rpx 0 8rpx; font-size: 26rpx; }
 </style>

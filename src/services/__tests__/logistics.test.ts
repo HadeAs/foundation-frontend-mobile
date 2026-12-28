@@ -51,7 +51,7 @@ describe('logistics creation', () => {
     if (!flow.vehicle.value) await flow.submit(flow.visible.value[0]);
     await finish(flow.scan('CAR-LOG-SINGLE'));
     if (flow.replacement.value) flow.confirmReplacement();
-    expect(transport.mock.calls.map(([call]) => call.data)).toEqual([{ scanCode: site }, { scanCode: site, vehicleCode: 'CAR-LOG-SINGLE' }]);
+    expect(transport.mock.calls.map(([call]) => call.data)).toEqual([{ scanCode: site }, { scanCode: 'CAR-LOG-SINGLE' }, { scanCode: site, vehicleCode: 'CAR-LOG-SINGLE' }]);
     const snapshot = flow.options.value?.bindingSnapshot;
     expect(snapshot).toHaveLength(64);
     await finish(flow.submit(flow.visible.value[0]));
@@ -59,6 +59,22 @@ describe('logistics creation', () => {
       object: { containerType: 'VEHICLE', containerCode: 'CAR-LOG-SINGLE' } });
     expect(flow.notice.value?.text).toBe('运输任务已创建');
     expect(flow.site.value).toBe('');
+  });
+
+  it('未绑定料车首扫按台账核实，库位补扫查询最新组合，点选才提交且不写位置接口', async () => {
+    const flow = useLogisticsCreation();
+    const transport = vi.spyOn(mock, 'resolveMockRequest');
+    await finish(flow.scan('CAR-EMPTY'));
+    expect(flow.vehicle.value?.containerCode).toBe('CAR-EMPTY');
+    expect(flow.site.value).toBe('');
+    expect(flow.candidates.value).toEqual([]);
+    await finish(flow.scan('KW-LOG-EMPTY'));
+    expect(flow.options.value?.bindingSnapshot).toHaveLength(64);
+    expect(transport.mock.calls.every(([call]) => call.method === 'GET')).toBe(true);
+    expect(transport.mock.lastCall?.[0].data).toEqual({ scanCode: 'KW-LOG-EMPTY', vehicleCode: 'CAR-EMPTY' });
+    await finish(flow.submit(flow.visible.value[0]));
+    expect(transport.mock.calls.filter(([call]) => call.method === 'POST').map(([call]) => call.url.split('/').pop())).toEqual(['tasks']);
+    expect(flow.notice.value?.text).toBe('运输任务已创建');
   });
 
   it('does not auto-submit a single recommendation and lets the user search all 225 destinations', async () => {

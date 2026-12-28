@@ -1,20 +1,17 @@
 import { computed, ref, shallowRef } from 'vue';
 import { logisticsApi as api, type SiteLogisticsOptions, type DestinationLocation, type CreateLogisticsRequest } from '../services/logistics';
-import { checkOptions, checkTaskReceipt, validCode } from '../services/logisticsValidation';
+import { useTransportSource, type TransportSource } from './useTransportSource';
+import { checkTaskReceipt, validCode } from '../services/logisticsValidation';
 import { ApiRequestError, requestId } from '../services/nariRequest';
 
 type Current = () => boolean;
 const message = (error: unknown) => error instanceof Error ? error.message : '请求失败，请重试';
 
 export function useLogisticsCreation() {
-  const options = shallowRef<SiteLogisticsOptions | null>(null);
-  const vehicle = computed(() => options.value?.object ?? null);
+  const { options, vehicle, site, proposed, replacement, resolveScan, needsConfirmation, accept } = useTransportSource(api, 'logistics');
   const preselected = shallowRef<DestinationLocation | null>(null);
   const needsRefresh = ref(false);
-  const site = computed(() => options.value?.origin.locationCode ?? '');
   const shipment = shallowRef<{ vehicleCode: string; shippingNo: string } | null>(null);
-  const proposed = shallowRef<SiteLogisticsOptions | null>(null);
-  const replacement = computed(() => proposed.value?.object ?? null);
   const pending = shallowRef<CreateLogisticsRequest | null>(null);
   const busy = ref(false);
   const issue = ref('');
@@ -25,15 +22,17 @@ export function useLogisticsCreation() {
   const disabled = computed(() => busy.value || !!replacement.value || !!pending.value);
   const hint = computed(() => {
     if (pending.value) return '请先核实运输任务';
-    if (!site.value) return '请扫描起始库位';
-    return vehicle.value ? '可重扫新的料车' : '请补扫料车';
+    if (!site.value) return vehicle.value ? '请补扫起始库位' : '请扫描起始库位或料车';
+    return vehicle.value ? '可重扫库位或料车' : '请补扫料车';
   });
 
   let generation = 0;
   let active = true;
 
   function setShipment(vehicleCode: string, shippingNo: string) {
-    if (validCode(vehicleCode) && validCode(shippingNo)) shipment.value = { vehicleCode, shippingNo };
+    if (!validCode(vehicleCode) || !validCode(shippingNo)) return false;
+    shipment.value = { vehicleCode, shippingNo };
+    return true;
   }
 
   const candidates = computed(() => {
@@ -79,11 +78,10 @@ export function useLogisticsCreation() {
   function notify(text: string, error = false) { notice.value = { text, error }; }
   function reset() {
     generation++;
-    options.value = null;
+    accept(null);
     preselected.value = null;
     needsRefresh.value = false;
     shipment.value = null;
-    proposed.value = null;
     pending.value = null;
     busy.value = false;
     issue.value = '';
@@ -104,11 +102,18 @@ export function useLogisticsCreation() {
     finally { if (id === generation) busy.value = false; }
   }
 
-  function applyOptions(result: SiteLogisticsOptions) {
+  function applySource(next: TransportSource<SiteLogisticsOptions>) {
     const selected = preselected.value;
-    options.value = result;
+    const changedSite = site.value !== next.options?.origin.locationCode;
+    accept(next);
     needsRefresh.value = false;
     issue.value = '';
+    if (changedSite) setSearch('');
+    const result = next.options;
+    if (!result) {
+      preselected.value = null;
+      return;
+    }
     if (!result.requiresVehicleScan && !result.eligibility.allowed) issue.value = result.eligibility.reason!;
     else if (!result.destinations.length) issue.value = '当前起点没有可达的空闲目标地标';
     preselected.value = candidates.value.find(item => item.locationCode === selected?.locationCode) ?? null;
@@ -122,7 +127,7 @@ export function useLogisticsCreation() {
       notify('已保留预选目标，请点选目标发起运输');
     }
   }
-  async function scan(raw: string) {
+  async function scan(raw: string, fromShipment = false) {
     if (disabled.value || !active) return;
     const code = raw.trim();
     if (!validCode(code)) {
@@ -130,22 +135,19 @@ export function useLogisticsCreation() {
       return;
     }
     await run(async current => {
-      const origin = site.value;
-      if (code === origin) throw new Error('请扫描料车，如需更换起始库位请先清空页面');
-      const result = origin ? await api.getOptions(origin, code) : await api.getOptions(code);
-      if (!current()) return;
-      checkOptions(result, origin || code, origin ? code : undefined);
-      if (origin && vehicle.value && vehicle.value.containerCode !== code) {
-        if (!result.eligibility.allowed) throw new Error(result.eligibility.reason);
-        proposed.value = result;
-      } else applyOptions(result);
+      const next = await resolveScan(code, current, fromShipment);
+      if (!current() || !next) return;
+      if (needsConfirmation(next)) {
+        if (next.options && !next.options.requiresVehicleScan && !next.options.eligibility.allowed)
+          throw new Error(next.options.eligibility.reason);
+        proposed.value = next;
+      } else applySource(next);
     });
   }
   function cancelReplacement() { if (active) proposed.value = null; }
   function confirmReplacement() {
     if (!active || busy.value || !proposed.value) return;
-    applyOptions(proposed.value);
-    proposed.value = null;
+    applySource(proposed.value);
   }
   async function refresh() {
     if (needsRefresh.value && vehicle.value) await scan(vehicle.value.containerCode);
