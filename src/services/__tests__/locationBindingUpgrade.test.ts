@@ -390,6 +390,17 @@ describe('location binding 2026-10-12.1', () => {
     const value = blocked(); change(value); const flow = await ready(value);
     expect(flow.location.value).toBeNull(); expect(flow.canRequestUnbind.value).toBe(false); expect(flow.notice.value?.text).toContain('不完整');
   });
+  it('手动解绑成功后重查地标，重查失败不重发解绑', async () => {
+    const flow = await ready(snapshot());
+    flow.requestUnbind();
+    vi.mocked(api.getLocation).mockRejectedValueOnce(new Error('地标查询失败'));
+    await flow.submit();
+    expect(api.getLocation).toHaveBeenCalledTimes(2);
+    expect(api.getLocation).toHaveBeenLastCalledWith('LOC-1');
+    expect(flow.notice.value?.text).toContain('解绑成功，刷新地标失败');
+    await flow.submit();
+    expect(api.unbind).toHaveBeenCalledOnce();
+  });
   it.each(['bind', 'unbind'] as const)('replays an uncertain %s using the same UUID and accepts a complete receipt without operationNo', async mode => {
     const flow = mode === 'bind' ? await bindingReady() : await ready(snapshot());
     if (mode === 'unbind') flow.requestUnbind();

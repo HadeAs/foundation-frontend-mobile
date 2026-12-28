@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import OperationNotice from '../../components/OperationNotice.vue';
 import { ref } from 'vue';
+import VehicleLoadSummary from '../../components/VehicleLoadSummary.vue';
 import ScanInput from '../../components/ScanInput.vue';
 import { useScanPageLifecycle } from '../../composables/useScanPageLifecycle';
 import { useKeyboardScanner } from '../../composables/useKeyboardScanner';
@@ -41,6 +42,7 @@ function goBack() { if (!busy.value) uni.navigateBack(); }
     <view class="packing-top">
       <ScanInput v-model="input" :placeholder="vehicle ? '扫描箱子编码' : '扫描或输入载具编码'"
         :disabled="disabled" show-scan-button compact inline-errors @scan="handleScan" @error="notify($event, true)" />
+      <VehicleLoadSummary :summary="flow.summary" />
       <view v-if="vehicle" class="card box-card">
         <view class="card-heading"><text>载具信息</text><text class="tag">已识别</text></view>
         <view class="info"><text>载具编号</text><text>{{ vehicle.vehicle.containerCode }}</text></view>

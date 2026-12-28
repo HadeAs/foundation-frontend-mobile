@@ -33,6 +33,19 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 describe('receiving 2026-10-12.1', () => {
+  it('无车多箱可扫描申请代表箱之外的另一待收箱，提交该箱和最新申请版本', async () => {
+    const data = application();
+    data.task = { ...data.task!, totalBoxCount: 3, receivedBoxCount: 1, status: 'PARTIAL', version: 12 };
+    data.object = { ...data.object, containerCode: 'BOX-2' };
+    data.boxes[0].boxCode = 'BOX-2';
+    vi.spyOn(api, 'query').mockResolvedValue(data);
+    const confirm = vi.spyOn(api, 'confirm').mockImplementation(async input => receipt(input));
+    const flow = useReceiving();
+    await flow.scan('BOX-2');
+    await flow.submit();
+    expect(confirm).toHaveBeenCalledWith({ requestId: expect.any(String), applicationId: data.task.applicationId,
+      version: 12, object: { containerType: 'BOX', containerCode: 'BOX-2' } });
+  });
   it.each([
     ['applicationId', 'NOT_SHELVED', 0], ['taskId', 'NOT_SHELVED', 0],
     ['applicationId', 'PROCESSED', 1], ['taskId', 'PROCESSED', 1]

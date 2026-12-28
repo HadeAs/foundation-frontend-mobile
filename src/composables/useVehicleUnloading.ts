@@ -1,3 +1,4 @@
+import { useVehicleLoadSummary } from './useVehicleLoadSummary';
 import { computed, ref, shallowRef } from 'vue';
 import { vehicleLoadingApi as api, type VehicleLoads, type LoadedBox, type Vehicle } from '../services/vehicleLoading';
 import type { PackingBox } from '../services/panelPacking';
@@ -28,6 +29,7 @@ function validLoads(value: VehicleLoads, code: string) {
 interface UnloadInput { mode: 'all' | 'selected'; vehicleCode: string; version: number; items: Pick<LoadedBox, 'id' | 'version'>[]; requestId: string }
 
 export function useVehicleUnloading() {
+  const summary = useVehicleLoadSummary();
   const vehicle = shallowRef<VehicleLoads | null>(null);
   const loaded = computed(() => (vehicle.value?.loads || []).filter((row): row is LoadedBox => !!row.box));
   const selected = ref<string[]>([]);
@@ -43,6 +45,7 @@ export function useVehicleUnloading() {
   let attempt: { input: UnloadInput; fingerprint: string } | null = null;
   function notify(text: string, error = false) { notice.value = { text, error }; }
   function clear() {
+    summary.clear();
     generation++;
     vehicle.value = null;
     selected.value = [];
@@ -84,6 +87,7 @@ export function useVehicleUnloading() {
       const result = await api.getLoads(code);
       if (!current()) return;
       if (!validLoads(result, code)) throw new Error('载具装载信息不完整或汇总不一致，请重新扫描');
+      void summary.refresh([code]);
       vehicle.value = result;
     });
   }
@@ -120,9 +124,10 @@ export function useVehicleUnloading() {
         throw new Error('卸载回执不完整或与本次关系不一致，请核实后重试原请求');
       }
       clear();
+      void summary.refresh([input.vehicleCode], true);
       notify('卸载成功');
     });
   }
-  return { vehicle, loaded, selected, confirmation, busy, disabled, notice, canUnloadAll, canUnloadSelected, confirmCount,
+  return { summary, vehicle, loaded, selected, confirmation, busy, disabled, notice, canUnloadAll, canUnloadSelected, confirmCount,
     notify, clear, pause, resume, dispose, scan, toggle, requestUnload, cancel, submit };
 }

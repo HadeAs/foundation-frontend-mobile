@@ -1,15 +1,17 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { locationBindingApi as locations } from '../locationBinding';
+import { ApiRequestError } from '../nariRequest';
 import LandmarkPage from '../../pages/landmark-query/index.vue';
 import { landmarkQueryApi as api, type Landmark } from '../landmarkQuery';
 
 const hooks = vi.hoisted(() => ({ show: [] as (() => void)[], hide: [] as (() => void)[] }));
 vi.mock('@dcloudio/uni-app', () => ({
-  onShow: (fn: () => void) => hooks.show.push(fn), onHide: (fn: () => void) => hooks.hide.push(fn)
+  onBackPress: vi.fn(), onShow: (fn: () => void) => hooks.show.push(fn), onHide: (fn: () => void) => hooks.hide.push(fn)
 }));
 const statuses = ['FREE', 'OCCUPIED', 'RESERVED', 'UNKNOWN'] as const;
 const row = (n: number, floor = 1): Landmark => ({
-  locationId: String(n), locationCode: 'LM-' + floor + '-' + n, locationName: '接驳位', floorNumber: floor, status: statuses[(n - 1) % 4]
+  locationId: String(n), locationCode: 'LM-' + floor + '-' + n, locationName: '接驳位', floorNumber: floor, free: n % 4 === 1, status: statuses[(n - 1) % 4]
 });
 const records = (n: number, floor = 1) => Array.from({ length: n }, (_, i) => row(i + 1, floor));
 const page = <T>(rows: T[], current = 1) => ({
@@ -23,11 +25,12 @@ function open() {
   return wrapper;
 }
 beforeEach(() => {
+  vi.stubGlobal('uni', { getStorageSync: () => '' });
   hooks.show.length = hooks.hide.length = 0;
   vi.spyOn(api, 'floors').mockImplementation(async floor => page([{ id: '9007199254741001', floorNumber: floor }]));
   vi.spyOn(api, 'areas').mockResolvedValue(page([]));
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it('loads every page of the selected floor and area, groups by ID, and keeps unmatched floor rows', async () => {
   const rows = records(205);
@@ -106,5 +109,150 @@ it('rejects incomplete floor pages, retains the last successful refresh and neve
     await view.get('.list-state button').trigger('tap'); await flushPromises();
     expect(view.text()).toContain('暂无地标'); expect(view.get('.total').text()).toBe('共 0 个');
     expect(list).toHaveBeenCalledTimes(4); expect(api.floors).toHaveBeenCalledOnce();
+  } finally { view.unmount(); }
+});
+
+it('仅显示有效地标，状态空闲但 free 未确认时显示未知', async () => {
+  vi.spyOn(api, 'list').mockResolvedValue(page([{ ...row(1), free: false }, { ...row(2), enabled: false }]));
+  const view = open();
+  try {
+    await flushPromises();
+    expect(view.findAll('.tile')).toHaveLength(1);
+    expect(view.get('.tile-status').text()).toBe('未知');
+  } finally { view.unmount(); }
+});
+
+const version = '0123456789abcdef'.repeat(4);
+const occupied = (floor = 1): Landmark => ({ ...row(2, floor), containerCode: '0001', bindingVersion: version });
+const receipt = (requestId: string) => ({ requestId, affectedCount: 1, processedTime: new Date().toISOString() });
+
+it('占用且有直接绑定才可释放，预占、传感器有物、版本缺失或异常均只展示', async () => {
+  const rows = [
+    { ...occupied(), status: 'FREE' as const, free: true }, { ...occupied(), status: 'RESERVED' as const },
+    { ...occupied(), status: 'UNKNOWN' as const }, row(2), { ...occupied(), containerCode: null, bindingVersion: null },
+    { ...occupied(), containerCode: ' ' }, { ...occupied(), bindingVersion: null }, { ...occupied(), bindingVersion: 'a'.repeat(63) },
+    { ...occupied(), bindingVersion: 'G'.repeat(64) }
+  ].map((item, index) => ({ ...item, locationId: String(index + 1), locationCode: 'LM-' + index }));
+  vi.spyOn(api, 'list').mockResolvedValue(page(rows));
+  const lookup = vi.spyOn(locations, 'getLocation');
+  const unbind = vi.spyOn(api, 'unbindByLocation');
+  const view = open();
+  try {
+    await flushPromises();
+    expect(view.findAll('.tile')).toHaveLength(rows.length);
+    for (const tile of view.findAll('.tile')) {
+      expect(tile.attributes('role')).toBeUndefined();
+      await tile.trigger('tap');
+      expect(view.find('.modal').exists()).toBe(false);
+    }
+    expect(lookup).not.toHaveBeenCalled();
+    expect(unbind).not.toHaveBeenCalled();
+  } finally { view.unmount(); }
+});
+
+it('弹窗直接展示整层列表中的容器，选择否不请求，确认只用该行绑定版本并保留楼层和范围刷新', async () => {
+  const list = vi.spyOn(api, 'list').mockImplementation(async (_scope, floor, _page, area) =>
+    page([area ? { ...occupied(floor), containerCode: '其他容器', bindingVersion: 'f'.repeat(64) } : occupied(floor)]));
+  vi.mocked(api.areas).mockResolvedValue(page([{ areaCode: '01', areaName: '接驳区' }]));
+  const lookup = vi.spyOn(locations, 'getLocation');
+  const oldUnbind = vi.spyOn(locations, 'unbind');
+  const write = Promise.withResolvers<ReturnType<typeof receipt>>();
+  const unbind = vi.spyOn(api, 'unbindByLocation').mockReturnValue(write.promise);
+  const view = open();
+  try {
+    await flushPromises();
+    await view.findAll('.floors button')[2].trigger('tap'); await flushPromises();
+    view.findComponent({ name: 'Picker' }).vm.$emit('change', { detail: { value: 1 } }); await flushPromises();
+    list.mockClear();
+    await view.get('.tile[role="button"]').trigger('tap');
+    expect(view.get('.modal-title').text()).toBe('是否要释放当前库位？');
+    expect(view.get('.modal').text()).toContain('LM-3-2');
+    expect(view.get('.modal').text()).toContain('绑定容器：0001');
+    expect(view.get('.modal').text()).not.toContain(version);
+    await view.get('.cancel').trigger('tap');
+    expect(view.find('.modal').exists()).toBe(false);
+    expect(unbind).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+    await view.get('.tile').trigger('tap');
+    await view.get('.danger').trigger('tap');
+    expect(view.get('.danger').attributes('disabled')).toBeDefined();
+    expect(view.get('.cancel').attributes('disabled')).toBeDefined();
+    await view.get('.danger').trigger('tap');
+    expect(unbind).toHaveBeenCalledOnce();
+    const [input] = unbind.mock.calls[0];
+    expect(input).toEqual({ requestId: expect.stringMatching(/^[a-f0-9-]{36}$/i), locationCode: 'LM-3-2', bindingVersion: version });
+    list.mockResolvedValue(page([{ ...row(2, 3), status: 'UNKNOWN' }]));
+    write.resolve(receipt(input.requestId)); await flushPromises();
+    expect(view.find('.modal').exists()).toBe(false);
+    expect(view.text()).toContain('库位释放成功');
+    expect(list).toHaveBeenCalledWith('STANDARD', 3, 1, undefined);
+    expect(view.get('.tile-status').text()).toBe('未知');
+    expect(lookup).not.toHaveBeenCalled();
+    expect(oldUnbind).not.toHaveBeenCalled();
+  } finally { view.unmount(); }
+});
+
+it('409 后刷新并丢弃旧请求，只有核对新容器且再次确认后才用新版本和新请求号', async () => {
+  const replacement = { ...occupied(), containerCode: '0002', bindingVersion: 'b'.repeat(64) };
+  const list = vi.spyOn(api, 'list').mockResolvedValueOnce(page([occupied()])).mockResolvedValue(page([replacement]));
+  const unbind = vi.spyOn(api, 'unbindByLocation').mockRejectedValueOnce(new ApiRequestError('绑定已变化', 409))
+    .mockImplementation(async input => receipt(input.requestId));
+  const view = open();
+  try {
+    await flushPromises();
+    await view.get('.tile').trigger('tap'); await view.get('.danger').trigger('tap'); await flushPromises();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(view.get('[role="alert"]').text()).toContain('绑定已变化');
+    expect(view.get('[role="alert"]').text()).toContain('重新确认');
+    expect(view.find('.modal').exists()).toBe(false);
+    await view.get('.tile').trigger('tap');
+    expect(view.get('.modal').text()).toContain('绑定容器：0002');
+    expect(unbind).toHaveBeenCalledOnce();
+    await view.get('.danger').trigger('tap'); await flushPromises();
+    const [first, second] = unbind.mock.calls.map(([input]) => input);
+    expect(first.bindingVersion).toBe(version);
+    expect(second.bindingVersion).toBe(replacement.bindingVersion);
+    expect(second.requestId).not.toBe(first.requestId);
+  } finally { view.unmount(); }
+});
+
+it('超时、回执不一致和关闭弹窗再打开同一绑定均只手动重试原请求', async () => {
+  vi.spyOn(api, 'list').mockResolvedValue(page([occupied()]));
+  const unbind = vi.spyOn(api, 'unbindByLocation')
+    .mockRejectedValueOnce(new ApiRequestError('请求超时', 408))
+    .mockResolvedValueOnce(receipt('wrong'))
+    .mockImplementation(async input => receipt(input.requestId));
+  const view = open();
+  try {
+    await flushPromises();
+    await view.get('.tile').trigger('tap'); await view.get('.danger').trigger('tap'); await flushPromises();
+    expect(view.get('.reason').text()).toContain('请求超时');
+    const original = { ...unbind.mock.calls[0][0] };
+    await view.get('.cancel').trigger('tap'); await flushPromises();
+    await view.get('.tile').trigger('tap');
+    expect(view.get('.danger').text()).toBe('重试原请求');
+    expect(unbind).toHaveBeenCalledOnce();
+    await view.get('.danger').trigger('tap'); await flushPromises();
+    expect(view.get('.reason').text()).toContain('回执不完整');
+    await view.get('.danger').trigger('tap'); await flushPromises();
+    expect(unbind.mock.calls).toEqual([[original], [original], [original]]);
+    expect(view.text()).toContain('库位释放成功');
+  } finally { view.unmount(); }
+});
+
+it('分组期间可确认释放，刷新失败旧卡片不能再次解绑，旧区域分组迟到无效', async () => {
+  const grouping = Promise.withResolvers<Awaited<ReturnType<typeof api.areas>>>();
+  vi.mocked(api.areas).mockReturnValueOnce(grouping.promise);
+  vi.spyOn(api, 'list').mockResolvedValueOnce(page([occupied()])).mockRejectedValueOnce(new Error('地标服务不可用'));
+  const unbind = vi.spyOn(api, 'unbindByLocation').mockImplementation(async input => receipt(input.requestId));
+  const view = open();
+  try {
+    await flushPromises();
+    await view.get('.tile').trigger('tap'); await view.get('.danger').trigger('tap'); await flushPromises();
+    grouping.resolve(page([])); await flushPromises();
+    expect(view.get('[role="alert"]').text()).toContain('库位已释放，刷新失败：地标服务不可用');
+    await view.get('.tile').trigger('tap');
+    expect(view.find('.modal').exists()).toBe(false);
+    expect(unbind).toHaveBeenCalledOnce();
   } finally { view.unmount(); }
 });

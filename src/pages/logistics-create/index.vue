@@ -11,8 +11,8 @@ import { useLogisticsCreation } from '../../composables/useLogisticsCreation';
 const flow = useLogisticsCreation();
 const {
   vehicle, site, paired, shipment, setShipment, hint, replacement, pending, issue, notice, busy, disabled,
-  candidates, visible, floors, expanded, search, filter, toggleFloor, notify, clear, scan,
-  cancelReplacement, confirmReplacement, refresh, submit, retry
+  candidates, visible, floors, expandedFloor, search, filter, toggleFloor, notify, clear, scan,
+  cancelReplacement, confirmReplacement, submit, retry
 } = flow;
 const input = ref('');
 const scanRevision = ref(0);
@@ -20,7 +20,6 @@ const isActive = useScanPageLifecycle(flow, input);
 const prompt = computed(() => {
   if (shipment.value && vehicle.value && shipment.value.vehicleCode !== vehicle.value.containerCode)
     return `当前料车与发货料车 ${shipment.value.vehicleCode} 不同，本次运输不关联原发货单`;
-  if (site.value && !vehicle.value) return '请补扫此库位的料车，发起运输时绑定';
   return '';
 });
 
@@ -78,7 +77,7 @@ onBackPress(() => {
         <view v-if="prompt" class="prompt">{{ prompt }}</view>
       </view>
       <view class="heading">
-        <text>选择目标地标后立即发起运输</text>
+        <text>{{ site && !vehicle ? '补扫料车后可选择目标地标' : '选择目标地标后立即发起运输' }}</text>
         <text v-if="candidates.length">共 {{ visible.length }} 个</text>
       </view>
       <view v-if="pending" class="card status" role="status">
@@ -98,39 +97,36 @@ onBackPress(() => {
         <scroll-view :key="search" class="list" scroll-y>
           <view v-if="!visible.length" class="empty">未找到匹配的目标地标</view>
           <view v-for="floor in floors" :key="floor.code">
-            <button class="floor" :disabled="disabled" :aria-expanded="expanded.includes(floor.code)" @tap="toggleFloor(floor.code)">
-              <view class="arrow" :class="{ open: expanded.includes(floor.code) }" />
+            <button class="floor" :disabled="disabled" :aria-expanded="expandedFloor === floor.code" @tap="toggleFloor(floor.code)">
+              <view class="arrow" :class="{ open: expandedFloor === floor.code }" />
               <text>{{ floor.name }}</text><text>{{ floor.items.length }} 个</text>
             </button>
-            <template v-if="expanded.includes(floor.code)">
-              <button v-for="target in floor.items" :key="target.locationCode" class="target" :disabled="disabled" @tap="submit(target)">
+            <template v-if="expandedFloor === floor.code">
+              <button v-for="target in floor.items" :key="target.locationCode" class="target" :disabled="disabled || !paired" @tap="submit(target)">
                 <view><view>{{ target.locationName }}</view><view class="meta">{{ target.areaName }} · {{ target.locationCode }}</view></view>
-                <text>发起运输 ›</text>
+                <text v-if="paired">发起运输 ›</text>
               </button>
             </template>
           </view>
         </scroll-view>
       </view>
       <view v-else class="card empty">
-        <view>{{ busy ? '处理中…' : site ? '等待补扫料车' : '请先扫描起始库位' }}</view>
-        <view v-if="!busy" class="empty-hint">{{ site ? '补扫后显示该库位的可选目标' : '已绑定的料车会自动带出，未绑定时可补扫料车' }}</view>
+        <view>{{ busy ? '处理中…' : hint }}</view>
+        <view v-if="!busy" class="empty-hint">扫描库位后显示可达目标，未带出料车时请补扫</view>
       </view>
     </view>
     <view class="footer">
       <button v-if="pending" class="primary" :disabled="busy" @tap="retry">重试原请求</button>
-      <template v-else>
-        <button :disabled="disabled" @tap="clearPage">清空页面</button>
-        <button v-if="paired" class="refresh" :disabled="disabled" @tap="refresh">刷新目标</button>
-      </template>
+      <button v-else :disabled="disabled" @tap="clearPage">清空页面</button>
     </view>
     <view v-if="replacement" class="shade" @touchmove.stop.prevent>
       <view class="dialog card" role="dialog" aria-modal="true" aria-label="是否更换料车">
         <view class="title">是否更换料车？</view>
         <view class="body">
           <view class="info"><text>起始库位</text><text>{{ site }}</text></view>
-          <view class="info"><text>原料车</text><text>{{ vehicle?.containerCode }}</text></view>
+          <view class="info"><text>当前料车</text><text>{{ vehicle?.containerCode }}</text></view>
           <view class="info"><text>新料车</text><text>{{ replacement.containerCode }}</text></view>
-          <view class="explain">确认后仅更新本页信息，发起运输时由系统换绑。</view>
+          <view class="explain">仅更换本次运输的料车，起始库位和目标列表保持不变。</view>
         </view>
         <view class="actions">
           <button @tap="cancelReplacement">取消</button>
@@ -181,11 +177,11 @@ button:focus-visible { outline: 2px solid #0d9496; outline-offset: -2px; }
 .arrow { width: 12rpx; height: 12rpx; border: solid #507075; border-width: 0 2rpx 2rpx 0; transform: rotate(-45deg); }
 .arrow.open { transform: rotate(45deg) translateY(-3rpx); }
 .target { min-height: 100rpx; justify-content: space-between; font-size: 28rpx; color: #183f45; }
+.targets .target[disabled] { background: #f6f9f9; color: #47686f; opacity: 1; }
 .target > text { flex-shrink: 0; color: #087779; font-size: 24rpx; }
 .meta { color: #536f75; font-size: 24rpx; font-weight: 400; margin-top: 4rpx; }
 .footer, .actions { flex-shrink: 0; display: flex; gap: 12rpx; padding: 14rpx 20rpx calc(14rpx + env(safe-area-inset-bottom)); }
 .footer button, .actions button { flex: 1; }
-.footer button.refresh { flex: 1.35; color: #087779; background: #e6f6f6; border-color: #0d9496; }
 .primary { color: white; background: #0d9496; border-color: #0d9496; }
 .shade { position: fixed; inset: 0; z-index: 50; background: #163b4166; display: flex; align-items: center; justify-content: center; }
 .dialog { width: calc(100% - 44rpx); max-height: 80vh; display: flex; flex-direction: column; border-radius: 20rpx; }

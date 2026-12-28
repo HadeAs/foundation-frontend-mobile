@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { warehouseApplicationApi as api, type ApplicationObject, type ApplicationReceipt } from '../warehouseApplication';
+import { panelPackingApi } from '../panelPacking';
 import { useWarehouseApplication } from '../../composables/useWarehouseApplication';
 import { ApiRequestError } from '../nariRequest';
 import ApplicationPage from '../../pages/warehouse-application/index.vue';
@@ -20,6 +21,12 @@ const object = (type: 'BOX' | 'VEHICLE' = 'BOX'): ApplicationObject => ({
 });
 const receipt = (requestId: string): ApplicationReceipt => ({ requestId, applicationNo: 'APPLY-1', sapDocumentNos: ['SAP-1'],
   wmsPendingCreated: true, processedTime: '2026-10-12T01:00:00Z' });
+async function scannedBox(code: string) {
+  const row = object();
+  row.object.containerCode = row.scanCode = row.boxes[0].boxCode = code;
+  row.boxes[0].materials[0].panelCode = 'P-' + code;
+  return row;
+}
 async function ready(value = object()) {
   vi.spyOn(api, 'getObject').mockResolvedValue(value); const flow = useWarehouseApplication(); await flow.scan(value.scanCode); return flow;
 }
@@ -33,6 +40,76 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('warehouse application 2026-10-12.1', () => {
+  it('缴库申请无页签，连续扫箱后可定位、查看明细、移除和一次提交，息屏保留清单', async () => {
+    const get = vi.spyOn(api, 'getObject').mockImplementation(scannedBox);
+    const submit = vi.spyOn(api, 'submitBatch').mockImplementation(async input => receipt(input.requestId));
+    const bind = vi.spyOn(panelPackingApi, 'bind');
+    const page = mount(ApplicationPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
+    try {
+      hooks.show.forEach(show => show());
+      const scan = async (code: string) => { page.getComponent(ScanInput).vm.$emit('scan', code); await flushPromises(); };
+      const cards = () => page.findAll('.batch-card');
+      expect(page.find('[role="tablist"]').exists()).toBe(false);
+      expect(page.text()).not.toContain('无车多箱');
+      expect(page.get('.footer .primary').attributes('disabled')).toBeDefined();
+      await scan('BOX-1');
+      expect(page.find('.object-card').exists()).toBe(false);
+      expect(page.get('.batch-count').text()).toBe('待申请 1 箱 · 1 件 · 1 个订单');
+      expect(cards()).toHaveLength(1);
+      expect(cards()[0].text()).toContain('BOX-1');
+      expect(page.get('.footer .primary').text()).toBe('确认申请（1 箱）');
+      expect(page.getComponent(ScanInput).props('placeholder')).toContain('继续扫描');
+      await scan('BOX-2'); await scan('BOX-3');
+      expect(page.get('.batch-count').text()).toContain('3 箱 · 3 件 · 1 个订单');
+      expect(cards()[0].text()).toContain('BOX-3');
+      expect(page.text()).not.toMatch(/待绑定|本次新增|补扫/);
+      await scan('BOX-1');
+      expect(get).toHaveBeenCalledTimes(3);
+      expect(page.get('.list-scroll').attributes('scroll-into-view')).toBe('batch-card-0');
+      expect(cards()[2].text()).toContain('BOX-1');
+      await cards()[1].get('.link').trigger('tap');
+      expect(page.get('[role="dialog"]').text()).toContain('P-BOX-2');
+      expect(page.getComponent(ScanInput).props('disabled')).toBe(true);
+      await scan('BOX-4');
+      expect(get).toHaveBeenCalledTimes(3);
+      await page.get('.detail-footer button').trigger('tap');
+      await page.get('[aria-label="移除料箱 BOX-2"]').trigger('tap');
+      hooks.hide.forEach(hide => hide()); hooks.show.forEach(show => show());
+      await page.vm.$nextTick();
+      expect(cards()).toHaveLength(2);
+      expect(page.get('.footer .primary').text()).toBe('确认申请（2 箱）');
+      await page.get('.footer .primary').trigger('tap');
+      await flushPromises();
+      expect(bind).not.toHaveBeenCalled();
+      expect(submit).toHaveBeenCalledOnce();
+      expect(submit).toHaveBeenCalledWith({ requestId: expect.any(String),
+        boxes: [{ boxCode: 'BOX-1', version: 7 }, { boxCode: 'BOX-3', version: 7 }] });
+      expect(cards()).toHaveLength(0);
+      expect(page.find('[role="dialog"]').exists()).toBe(false);
+      expect(page.getComponent(ScanInput).props('placeholder')).toBe('扫描或输入载具/箱子编码');
+    } finally { page.unmount(); }
+  });
+
+  it('缴库申请从两箱移除至一箱仍显示清单，移除最后一箱恢复初始扫码状态', async () => {
+    vi.spyOn(api, 'getObject').mockImplementation(scannedBox);
+    const page = mount(ApplicationPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
+    try {
+      hooks.show.forEach(show => show());
+      const scanner = page.getComponent(ScanInput);
+      for (const code of ['BOX-1', 'BOX-2']) { scanner.vm.$emit('scan', code); await flushPromises(); }
+      await page.get('[aria-label="移除料箱 BOX-1"]').trigger('tap');
+      expect(page.get('.batch-count').text()).toBe('待申请 1 箱 · 1 件 · 1 个订单');
+      expect(page.get('.batch-card').text()).toContain('BOX-2');
+      expect(page.get('.footer .primary').text()).toBe('确认申请（1 箱）');
+      expect(page.get('.footer .primary').attributes('disabled')).toBeUndefined();
+      await page.get('[aria-label="移除料箱 BOX-2"]').trigger('tap');
+      expect(page.find('.batch-card').exists()).toBe(false);
+      expect(page.find('.batch-count').exists()).toBe(false);
+      expect(scanner.props('placeholder')).toBe('扫描或输入载具/箱子编码');
+      expect(page.get('.footer .primary').attributes('disabled')).toBeDefined();
+    } finally { page.unmount(); }
+  });
+
   it('accepts absent optional names and units while preserving batch text', async () => {
     const flow = await ready();
     const row = flow.orders.value[0].boxes[0].materials[0];
@@ -273,11 +350,16 @@ describe('warehouse application 2026-10-12.1', () => {
     try {
       hooks.show.forEach(show => show()); expect(wrapper.find('.list-scroll').exists()).toBe(false);
       wrapper.getComponent(ScanInput).vm.$emit('scan', 'BOX-1'); await flushPromises();
+      expect(wrapper.find('.material-rows').exists()).toBe(false);
+      await wrapper.get('.batch-card .link').trigger('tap');
       expect(wrapper.text()).toContain('已确认非空'); expect(wrapper.text()).toContain('批次 000001');
       expect(wrapper.get('.material-quantity').text()).toBe('1'); expect(wrapper.text()).not.toContain('undefined');
+      await wrapper.get('.detail-footer button').trigger('tap');
       expect(wrapper.get('.footer .primary').attributes('disabled')).toBeUndefined();
       hooks.hide.forEach(hide => hide()); hooks.show.forEach(show => show()); await wrapper.vm.$nextTick();
-      expect(wrapper.get('.object-card').text()).toContain('BOX-1'); expect(wrapper.text()).toContain('批次 000001');
+      expect(wrapper.get('.batch-card').text()).toContain('BOX-1');
+      await wrapper.get('.batch-card .link').trigger('tap');
+      expect(wrapper.get('[role="dialog"]').text()).toContain('批次 000001');
     } finally { wrapper.unmount(); }
   });
   it.each(['是', '否'])('整车缴库申请成功后选择“%s”，保留本次料车且不会重复申请', async choice => {

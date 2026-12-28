@@ -1,4 +1,4 @@
-import type { ContainerCandidate, LocationContainer, LocationContainers, LocationSummary } from './locationBinding';
+import type { ContainerCandidate, LocationContainer, LocationSummary } from './locationBinding';
 import type { CreateLogisticsRequest, LocationCandidate, SiteLogisticsOptions, TaskCreationResponse } from './logistics';
 import type { Eligibility } from './panelPacking';
 
@@ -27,17 +27,7 @@ export function checkVehicle(data: ContainerCandidate, code: string) {
   if (data?.container?.containerType === 'BOX') throw new Error('暂不支持料箱运输，请扫描料车');
   if (!validVehicle(data?.container) || data.container.containerCode !== code || !validEligibility(data.eligibility))
     throw new Error('料车信息不完整或与扫码不符，请重新扫描');
-  if (data.container.location) throw new Error(`料车已绑定 ${data.container.location.locationCode}，请核实后重扫`);
-  if (!data.eligibility.allowed) throw new Error(data.eligibility.reason);
-}
-
-export function checkSite(data: LocationContainers, code: string) {
-  if (!validLocation(data?.location) || data.location.locationCode !== code || !validVersion(data.version) ||
-    typeof data.occupied !== 'boolean' || !validEligibility(data.eligibility) || !Array.isArray(data.relatedTasks))
-    throw new Error('起始库位信息不完整或与扫码不符，请重新扫描');
-  if (data.occupied || data.container) throw new Error('起始库位已占用，请核实后重扫');
-  if (!data.eligibility.allowed) throw new Error(data.eligibility.reason);
-  if (data.relatedTasks.length) throw new Error('起始库位存在关联任务，请先核实');
+  if (!data.container.location && !data.eligibility.allowed) throw new Error(data.eligibility.reason);
 }
 
 export function checkOptions(result: SiteLogisticsOptions, code: string) {
@@ -56,7 +46,7 @@ export function checkOptions(result: SiteLogisticsOptions, code: string) {
   for (const item of result.destinations) {
     const location = item?.location;
     if (!validLocation(location) || ![location.floorCode, location.floorName, location.areaCode, location.areaName].every(validCode) ||
-      typeof item.recommended !== 'boolean' || codes.has(location.locationCode) || location.locationCode === code)
+      typeof item.recommended !== 'boolean' || codes.has(location.locationCode) || location.locationCode === result.origin.locationCode)
       throw new Error('目标地标层级或候选信息不完整，请重新扫描');
     const areaKey = JSON.stringify([location.floorCode, location.areaCode]);
     if (floors.has(location.floorCode) && floors.get(location.floorCode) !== location.floorName ||

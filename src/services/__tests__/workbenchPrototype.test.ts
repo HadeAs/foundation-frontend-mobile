@@ -44,23 +44,47 @@ describe('离线物流原型工作台', () => {
     element('[data-action="scan-input"]').click();
   }
 
-  it('快速发起物流任务拒绝先扫料车，已绑定料车也不能代替库位', async () => {
+  it('快速发起物流任务的目标列表和跨楼层搜索结果均只展开一个楼层', async () => {
+    open('logistics-create');
+    scan('KW-BOUND-CAR');
+    await vi.waitFor(() => expect(element('.quick-target')).toBeTruthy());
+    const opened = () => Array.from(doc.querySelectorAll('.quick-floor[open] summary'), node => node.firstChild?.textContent);
+    expect(opened()).toEqual(['一楼']);
+    element('.quick-floor:nth-child(2) summary span').click();
+    expect(opened()).toEqual(['二楼']);
+    element('.quick-floor:nth-child(2) summary').click();
+    expect(opened()).toEqual([]);
+    const search = element<HTMLInputElement>('[data-quick-search]');
+    search.value = '线边区';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(doc.querySelectorAll('.quick-floor')).toHaveLength(2);
+    expect(opened()).toEqual(['一楼']);
+    element('.quick-floor:last-child summary').click();
+    expect(opened()).toEqual(['四楼']);
+    scan('CAR-0101');
+    await vi.waitFor(() => expect(element('[role="dialog"]').textContent).toContain('更换料车'));
+    element('[data-modal-primary="quick-replace"]').click();
+    expect(element<HTMLInputElement>('[data-quick-search]').value).toBe('线边区');
+    expect(opened()).toEqual(['四楼']);
+  });
+
+  it('快速发起物流任务不能首扫料车，重扫库位不能更换起点', async () => {
     open('logistics-create');
     expect(element<HTMLInputElement>('[data-sequence-input]').placeholder).toBe('请扫描起始库位');
     scan('CAR-NR-0098');
     await vi.waitFor(() => expect(element('.nari-toast').textContent).toContain('请先扫描起始库位'));
-    expect(element('.quick-source').textContent).not.toContain('CAR-NR-0098');
     expect(doc.querySelector('.quick-target')).toBeNull();
+    expect(element('.quick-source').textContent).not.toContain('CAR-NR-0098');
     scan('KW-BOUND-CAR');
-    await vi.waitFor(() => expect(element('.quick-source').textContent).toContain('CAR-NR-0098'));
+    await vi.waitFor(() => expect(element('.quick-target')).toBeTruthy());
     expect(element('.quick-source .nari-tag').parentElement?.textContent).toContain('料车');
     scan('KW-03-02');
     await vi.waitFor(() => expect(element('.nari-toast').textContent).toContain('请扫描料车'));
     expect(element('.quick-source').textContent).toContain('KW-BOUND-CAR');
-    expect(doc.querySelector('[role="dialog"]')).toBeNull();
+    expect(element('.quick-source').textContent).toContain('CAR-NR-0098');
   });
 
-  it('快速发起物流任务从成品发货跳转后等待扫码，仅按库位取目标', async () => {
+  it('快速发起物流任务从成品发货跳转后等待扫码，按首扫取目标', async () => {
     const requests: { action: string; payload: unknown }[] = [];
     doc.addEventListener('nari-mock-request', event => requests.push((event as CustomEvent).detail), true);
     open('finished-shipping');
@@ -82,25 +106,29 @@ describe('离线物流原型工作台', () => {
   it.each([
     ['KW-BOUND-CAR', true],
     ['KW-03-02', false],
-  ] as const)('快速发起物流任务首扫 %s，补扫或更换料车，点目标前不写车位', async (site, rescan) => {
+  ] as const)('快速发起物流任务首扫 %s，补扫或更换料车，沿用首扫目标且不写车位', async (site, rescan) => {
     const car = 'CAR-0101';
     const requests: { action: string; payload: unknown }[] = [];
     doc.addEventListener('nari-mock-request', event => requests.push((event as CustomEvent).detail), true);
     open('logistics-create');
     scan(site);
     await vi.waitFor(() => expect(element('.quick-source').textContent).toContain(site));
+    expect(element<HTMLButtonElement>('.quick-target').disabled).toBe(!rescan);
     scan(car);
     if (rescan) {
-      await vi.waitFor(() => expect(element('[role="dialog"]').textContent).toContain('仅更新本页信息'));
-      element('[data-modal-primary="quick-rebind"]').click();
+      await vi.waitFor(() => expect(element('[role="dialog"]').textContent).toContain('更换料车'));
+      element('[data-modal-primary="quick-replace"]').click();
     }
     await vi.waitFor(() => expect(element('.quick-source').textContent).toContain(car));
-    expect(requests.filter(r => r.action === 'logistics-options').map(r => r.payload)).toEqual([{ scanCode: site }]);
-    expect(requests.some(r => ['location-bind', 'location-unbind', 'logistics-create'].includes(r.action))).toBe(false);
+    await vi.waitFor(() => expect(element('.quick-target')).toBeTruthy());
+    expect(requests.map(r => r.action)).toEqual(['logistics-options', 'container-candidate']);
+    expect(requests.map(r => r.payload)).toEqual([{ scanCode: site }, { scanCode: car }]);
+    expect(element<HTMLButtonElement>('.quick-target').disabled).toBe(false);
     element('.quick-target').click();
     await vi.waitFor(() => expect(element('[data-stage]').textContent).toContain('运输任务已创建'));
     expect(requests.filter(r => r.action === 'logistics-create').map(r => r.payload)).toEqual([
-      expect.objectContaining({ object: { containerType: 'VEHICLE', containerCode: car }, originLocationCode: site })
+      expect.objectContaining({ object: { containerType: 'VEHICLE', containerCode: car }, version: 2,
+        originLocationCode: site, destinationLocationCode: 'JBT-01-01' })
     ]);
     expect(element('.quick-source').textContent).not.toContain(car);
     expect(doc.querySelector('.quick-target')).toBeNull();
@@ -116,7 +144,7 @@ describe('离线物流原型工作台', () => {
     doc.addEventListener('nari-mock-request', event => requests.push((event as CustomEvent).detail), true);
     open('warehouse-apply');
     scan(code);
-    const submit = () => element<HTMLButtonElement>('[data-action="new-business-submit"]');
+    const submit = () => element<HTMLButtonElement>('[data-wb="batch-submit"], [data-action="new-business-submit"]');
     await vi.waitFor(() => expect(submit().disabled).toBe(false));
     submit().click();
     if (choice === '单箱成功' || choice === '申请失败') {
@@ -216,13 +244,72 @@ describe('离线物流原型工作台', () => {
     expect(stage.textContent).toContain('请先扫描库位');
   });
 
+  it('料箱查询切换样例清除上一个箱，并演示多箱同一申请', async () => {
+    open('box-query');
+    scan('BOX-CAR-01');
+    expect(element('[data-stage]').textContent).toContain('CAR-NR-0098');
+    scan('BOX-FAIL');
+    expect(element('[data-stage]').textContent).not.toContain('CAR-NR-0098');
+    open('warehouse-apply');
+    expect(doc.querySelector('[data-stage] [role="tablist"]')).toBeNull();
+    const actions: { action: string; payload: unknown }[] = [];
+    doc.addEventListener('nari-mock-request', event => actions.push((event as CustomEvent).detail), true);
+    scan('BOX-A');
+    await vi.waitFor(() => expect(element('.batch-box').textContent).toContain('BOX-A'));
+    expect(element('.nari-pair-heading').textContent).toContain('1 箱 · 1 件 · 1 个订单');
+    expect(element('[data-wb="batch-submit"]').textContent).toBe('确认申请（1 箱）');
+    expect(element('[data-stage]').textContent).not.toContain('MU-A');
+    scan('BOX-B');
+    await vi.waitFor(() => expect(doc.querySelectorAll('.batch-box')).toHaveLength(2));
+    expect(element('.batch-box').textContent).toContain('BOX-B');
+    expect(element('.nari-pair-heading').textContent).toContain('2 箱 · 2 件 · 1 个订单');
+    expect(element('[data-wb="batch-submit"]').textContent).toBe('确认申请（2 箱）');
+    element('[data-wb="batch-submit"]').click();
+    await vi.waitFor(() => expect(element('.nari-toast').textContent).toContain('缴库申请成功'));
+    expect(actions.filter(item => item.action === 'warehouse-batch-submit')).toEqual([{
+      action: 'warehouse-batch-submit', payload: { requestId: expect.any(String),
+        boxes: [{ boxCode: 'BOX-A', version: 1 }, { boxCode: 'BOX-B', version: 1 }] }
+    }]);
+    expect(doc.querySelectorAll('.batch-box')).toHaveLength(0);
+    open('pending-tasks');
+    expect(element('[data-stage]').textContent).toContain('无车多箱');
+    open('receive-box'); scan('BOX-B');
+    expect(element('[data-stage]').textContent).toContain('待接收1 箱');
+  });
+
+  it('缴库申请重扫定位，误扫和失败保留料箱，移除至一箱保留列表，移除最后一箱重置', async () => {
+    open('warehouse-apply');
+    scan('BOX-A');
+    await vi.waitFor(() => expect(element('.batch-box').textContent).toContain('BOX-A'));
+    scan('BOX-LOCKED');
+    await vi.waitFor(() => expect(doc.querySelectorAll('.batch-box')).toHaveLength(2));
+    scan('BOX-A');
+    expect(element('.nari-toast').textContent).toContain('重复');
+    expect(element('.batch-box').textContent).toContain('BOX-LOCKED');
+    scan('MU-01');
+    await vi.waitFor(() => expect(element('.nari-toast').textContent).toContain('扫描箱子'));
+    expect(doc.querySelectorAll('.batch-box')).toHaveLength(2);
+    element('[data-wb="batch-details"][data-value="BOX-A"]').click();
+    expect(element('[role="dialog"]').textContent).toContain('MU-A');
+    element('[data-modal-close]').click();
+    element('[data-wb="batch-submit"]').click();
+    await vi.waitFor(() => expect(element('.nari-toast').textContent).toContain('不允许此操作'));
+    expect(doc.querySelectorAll('.batch-box')).toHaveLength(2);
+    element('[aria-label="移除料箱 BOX-LOCKED"]').click();
+    expect(element('.batch-box').textContent).toContain('BOX-A');
+    expect(element('[data-wb="batch-submit"]').textContent).toBe('确认申请（1 箱）');
+    element('[aria-label="移除料箱 BOX-A"]').click();
+    expect(doc.querySelector('.batch-box')).toBeNull();
+    expect(element<HTMLButtonElement>('[data-action="new-business-submit"]').disabled).toBe(true);
+  });
+
   it('三类菜单均可进入，并展示对应的操作说明', () => {
     const entries = Array.from(doc.querySelectorAll<HTMLElement>('.nari-menu-entry'), menu => ({
       name: menu.textContent?.trim(),
       route: menu.dataset.go!,
     }));
-    expect(entries).toHaveLength(20);
-    expect(new Set(entries.map(menu => menu.route)).size).toBe(20);
+    expect(entries).toHaveLength(21);
+    expect(new Set(entries.map(menu => menu.route)).size).toBe(21);
     for (const menu of entries) {
       open(menu.route);
       expect(element('.nari-appbar-title').textContent).toBe(menu.name);
@@ -282,6 +369,30 @@ describe('离线物流原型工作台', () => {
     expect(tiles()).toHaveLength(12); expect(headings()).toEqual(['四楼']);
     expect(element('.landmark-tools output').textContent).toBe('共 12 个');
     expect(element<HTMLSelectElement>('[data-landmark="scope"]').value).toBe('STANDARD');
+  });
+
+  it('地标查询仅直接绑定可释放，取消不写入，确认使用选中行的绑定版本', async () => {
+    open('landmark-query');
+    const releases: unknown[] = [];
+    doc.addEventListener('nari-mock-request', event => {
+      const { action, payload } = (event as CustomEvent).detail;
+      if (action === 'location-unbind-by-location') releases.push(payload);
+    }, true);
+    element('.landmark-tile.landmark-free').click();
+    element('li.landmark-tile.landmark-occupied').click();
+    expect(doc.querySelector('[role="dialog"]')).toBeNull();
+    element('[data-wb="landmark-release"]').click();
+    expect(element('[role="dialog"]').textContent).toContain('是否要释放当前库位？');
+    expect(element('[role="dialog"]').textContent).toContain('绑定容器：CAR-101');
+    element('[data-modal-close]').click();
+    expect(releases).toHaveLength(0);
+    element('[data-wb="landmark-release"]').click();
+    element('[data-modal-primary="landmark-confirm-release"]').click();
+    await vi.waitFor(() => expect(element('.landmark-tile .tile-state').textContent).toBe('未知'));
+    expect(releases).toEqual([{
+      locationCode: '1F01-01-001', bindingVersion: '1'.padStart(64, '0'), requestId: expect.stringMatching(/^[a-f0-9-]{36}$/)
+    }]);
+    expect(element('.landmark-tools output').textContent).toBe('共 24 个');
   });
 
   it('混扫去重后只将最终确认的箱写入历史，冲突保留整批', () => {

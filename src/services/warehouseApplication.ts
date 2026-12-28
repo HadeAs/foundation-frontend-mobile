@@ -25,7 +25,13 @@ export interface ApplicationReceipt {
   wmsPendingCreated: boolean;
   processedTime: string;
 }
+export interface BatchApplication {
+  requestId: string;
+  boxes: { boxCode: string; version: number }[];
+}
 export const warehouseApplicationApi = {
+  submitBatch: (input: BatchApplication) =>
+    request<ApplicationReceipt>('/warehouse-applications/batch-submit', 'POST', { requestId: input.requestId, boxes: input.boxes }),
   getObject: (scanCode: string) => request<ApplicationObject>('/warehouse-applications/objects', 'GET', { scanCode }),
   getMaterials: (boxCode: string) => request<BoxMaterials>('/boxes/materials', 'GET', { boxCode, context: 'WAREHOUSE_APPLICATION' }),
   submit: (object: ContainerRef, version: number, id = requestId()) =>

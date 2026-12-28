@@ -42,27 +42,29 @@ describe('warehouse application', () => {
     expect((await finish(api.getObject('CAR-APPLY'))).totalMaterialQuantity).toBe(8);
     expect(network).toHaveBeenCalled();
   });
-  it('replaces scans directly and rejects the removed demo code without retaining old data', async () => {
+  it('keeps an eligible box through invalid additional scans until the list is cleared', async () => {
     const flow = useWarehouseApplication();
     await finish(flow.scan('CAR-APPLY'));
     await finish(flow.scan('BOX-NR-240818'));
     expect(flow.orders.value.flatMap(order => order.boxes.flatMap(box => box.materials))).toHaveLength(3);
     await finish(flow.scan('BOX-APPLY-QUANTITY'));
-    expect(flow.object.value).toBeNull();
+    expect(flow.object.value?.object.containerCode).toBe('BOX-NR-240818');
     expect(flow.notice.value?.text).toBe('载具或箱子编码不存在');
     await finish(flow.scan('UNKNOWN'));
-    expect(flow.object.value).toBeNull();
-    expect(flow.canSubmit.value).toBe(false);
+    expect(flow.object.value?.object.containerCode).toBe('BOX-NR-240818');
+    expect(flow.canSubmit.value).toBe(true);
     expect(flow.notice.value?.text).toBe('载具或箱子编码不存在');
     await finish(flow.scan('CONTAINER-AMBIGUOUS'));
     expect(flow.notice.value?.text).toContain('无法唯一识别');
+    flow.clear();
+    expect(flow.object.value).toBeNull();
     await finish(flow.scan('BOX-NR-240818'));
     expect(flow.orders.value.flatMap(order => order.boxes.flatMap(box => box.materials))).toHaveLength(3);
     const get = vi.spyOn(api, 'getObject');
     await flow.scan('X'.repeat(129));
     await flow.scan('   ');
     expect(get).not.toHaveBeenCalled();
-    expect(flow.object.value).toBeNull();
+    expect(flow.object.value?.object.containerCode).toBe('BOX-NR-240818');
   });
   it('disables empty and ineligible objects and preserves complete long lists', async () => {
     const flow = useWarehouseApplication();

@@ -182,7 +182,7 @@ describe('panel packing 2026-10-12.1', () => {
       hooks.show.forEach(show => show()); wrapper.getComponent(ScanInput).vm.$emit('scan', 'BOX-1'); await vi.dynamicImportSettled();
       await wrapper.findAll('.modal-actions button')[0].trigger('tap');
       wrapper.getComponent(ScanInput).vm.$emit('scan', 'P1'); await vi.dynamicImportSettled();
-      expect(wrapper.text()).toContain('批次 000002'); expect(wrapper.text()).toContain('批次 000001'); expect(wrapper.text()).not.toContain('MAT-1 ·');
+      expect(wrapper.text()).not.toMatch(/批次|000002|000001/); expect(wrapper.text().match(/MAT-1 · —/g)).toHaveLength(2);
       await wrapper.findAll('.footer button')[2].trigger('tap'); await vi.dynamicImportSettled();
       expect(wrapper.get('[role="dialog"]').attributes('aria-label')).toBe('混料确认'); expect(wrapper.findAll('.material-card')).toHaveLength(2);
       expect(wrapper.getComponent(ScanInput).props('disabled')).toBe(true); expect(wrapper.findAll('.footer button')[0].attributes('disabled')).toBeDefined();

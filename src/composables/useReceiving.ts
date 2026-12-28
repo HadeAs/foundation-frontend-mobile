@@ -113,7 +113,7 @@ export function useReceiving() {
     if (!identity || (expected && (identity.applicationId !== expected.applicationId || identity.taskId !== expected.taskId))) return false;
     const sameObject = task.object?.containerType === data.object.containerType && task.object.containerCode === code &&
       (identity.applicationId !== undefined || task.object.version === data.object.version);
-    const boxInApplication = !!identity.applicationId && task.object?.containerType === 'VEHICLE' && data.object.containerType === 'BOX';
+    const boxInApplication = !!identity.applicationId && (task.object?.containerType === 'VEHICLE' || task.totalBoxCount > 1) && data.object.containerType === 'BOX';
     const otherOriginalObject = !!identity.applicationId && data.object.containerType === 'VEHICLE' && task.object?.containerCode !== code;
     return (identity.applicationId ? optionalText(task.applicationNo) : text(task.taskNo)) && integer(task.version) &&
       validContainer(task.object) && (sameObject || boxInApplication || otherOriginalObject) &&

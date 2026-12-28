@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { useBoxVehicleBinding } from '../../composables/useBoxVehicleBinding';
 import { boxVehicleBindingApi as api, type DirectVehicleBindings, type DirectBoxCandidate, type DirectBindingReceipt } from '../boxVehicleBinding';
+import { containerDetailsApi } from '../containerDetails';
 import { vehicleLoadingApi as loading } from '../vehicleLoading';
 import { ApiRequestError } from '../nariRequest';
 import BindingPage from '../../pages/box-vehicle-binding/index.vue';
@@ -96,6 +97,8 @@ describe('box vehicle binding 2026-10-12.1', () => {
     expect(flow.notice.value?.error).toBe(true); await flow.submit(); expect(bind.mock.calls[1][0]).toEqual(bind.mock.calls[0][0]); expect(flow.vehicle.value).toBeNull();
   });
   it('preserves textual old relationship credentials and only replaces them after an explicit Yes and final submit', async () => {
+    const summary = vi.spyOn(containerDetailsApi, 'summary').mockImplementation(async vehicleCode =>
+      ({ vehicleCode, loadedBoxCount: 2, totalMaterialQuantity: 5, orderCount: 1 }));
     const flow = await ready(false); flow.remove('BOX-NEW'); const value = candidate();
     value.currentBinding = { bindingId: 'direct-000009', bindingVersion: 8, vehicleCode: 'CAR-OTHER' };
     value.currentVehicle = { vehicleCode: 'CAR-OTHER', displayName: '其他料车', version: 11 }; value.requiresRebindConfirmation = true;
@@ -104,6 +107,8 @@ describe('box vehicle binding 2026-10-12.1', () => {
     await flow.scan('BOX-NEW'); expect(flow.rebind.value).not.toBeNull(); flow.chooseRebind(false); expect(flow.pending.value).toEqual([]);
     await flow.scan('BOX-NEW'); flow.chooseRebind(true); expect(bind).not.toHaveBeenCalled(); await flow.submit();
     expect(bind.mock.calls[0][0].items).toEqual([{ boxCode: 'BOX-NEW', boxVersion: 5, expectedBinding: value.currentBinding, confirmRebind: true }]);
+    expect(summary.mock.calls).toEqual([['CAR-1'], ['CAR-1'], ['CAR-OTHER']]);
+    expect(flow.summary.completed.value).toBe(true);
     expect(flow.vehicle.value).toBeNull();
   });
   it('rejects a reused old relationship ID/version on rebind and accepts a genuinely new relationship', async () => {

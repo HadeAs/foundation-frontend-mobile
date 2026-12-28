@@ -136,13 +136,13 @@ describe('vehicle loading 2026-10-12.1', () => {
       hooks.show.forEach(show => show()); wrapper.getComponent(ScanInput).vm.$emit('scan', 'SLOT-1'); await vi.dynamicImportSettled();
       expect(wrapper.findAll('.pair-list .info')).toHaveLength(4); expect(wrapper.text()).toContain('待扫描箱子');
       wrapper.getComponent(ScanInput).vm.$emit('scan', 'BOX-1'); await vi.dynamicImportSettled();
-      expect(wrapper.findAll('.pair-list .info')).toHaveLength(4); expect(wrapper.text()).toContain('已确认非空'); expect(wrapper.text()).toContain('已完成 1 对');
+      expect(wrapper.findAll('.pair-list .info')).toHaveLength(4); expect(wrapper.text()).toContain('已确认非空'); expect(wrapper.text()).toContain('待装载 1 对');
       await wrapper.get('.delete').trigger('tap'); expect(wrapper.find('.pair-list').exists()).toBe(false);
       wrapper.getComponent(ScanInput).vm.$emit('scan', 'SLOT-1'); await vi.dynamicImportSettled();
       hooks.hide.forEach(hide => hide()); hooks.show.forEach(show => show()); await wrapper.vm.$nextTick();
       expect(wrapper.get('.pair-list').text()).toContain('待扫描箱子');
       window.dispatchEvent(new CustomEvent('pda-scan', { detail: { value: 'BOX-1' } })); await vi.dynamicImportSettled();
-      expect(wrapper.text()).toContain('已完成 1 对'); expect(api.getSlot).toHaveBeenCalledTimes(2);
+      expect(wrapper.text()).toContain('待装载 1 对'); expect(api.getSlot).toHaveBeenCalledTimes(2);
     } finally { wrapper.unmount(); }
   });
 });

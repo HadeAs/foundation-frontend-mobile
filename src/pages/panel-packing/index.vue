@@ -75,8 +75,7 @@ onUnmounted(() => {
       <view v-else-if="!box.bindings.length && !pending.length" class="empty">请扫描物料唯一码</view>
       <view v-for="item in box?.bindings || []" :key="item.id" class="card material-card">
         <view class="material-heading"><text>{{ item.panelCode || item.materialCode }}</text><text class="tag tag--bound">已绑定</text></view>
-        <view class="secondary">{{ item.materialCode }}<text v-if="item.materialName"> · {{ item.materialName }}</text></view>
-        <view class="secondary">批次 {{ item.materialBatch }}</view>
+        <view class="secondary">{{ item.materialCode }} · {{ item.materialName || '—' }}</view>
         <view class="secondary">订单 {{ item.orderNo }}</view>
         <view v-if="item.bindingMode === 'BY_ORDER'" class="secondary">数量 {{ item.quantity }}<text v-if="item.unit"> {{ item.unit }}</text></view>
       </view>
@@ -88,8 +87,7 @@ onUnmounted(() => {
             <view class="trash-icon" aria-hidden="true" />
           </button>
         </view>
-        <view class="secondary">{{ item.materialCode }}<text v-if="item.materialName"> · {{ item.materialName }}</text></view>
-        <view v-if="item.materialBatch" class="secondary">批次 {{ item.materialBatch }}</view>
+        <view class="secondary">{{ item.materialCode }} · {{ item.materialName || '—' }}</view>
         <view class="secondary">订单 {{ item.orderNo }}</view>
       </view>
     </scroll-view>

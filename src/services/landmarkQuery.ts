@@ -1,4 +1,5 @@
 import { request } from './nariRequest';
+import type { OperationReceipt } from './locationBinding';
 
 export type LandmarkScope = 'ALL' | 'STANDARD';
 export type LandmarkStatus = 'FREE' | 'OCCUPIED' | 'RESERVED' | 'UNKNOWN';
@@ -9,6 +10,23 @@ export interface Landmark {
   locationName?: string;
   floorNumber: number;
   status: LandmarkStatus;
+  free?: boolean;
+  enabled?: boolean;
+  containerCode?: string | null;
+  bindingVersion?: string | null;
+}
+
+export interface LandmarkUnbindRequest {
+  requestId: string;
+  locationCode: string;
+  bindingVersion: string;
+}
+
+// 传感器有物也会显示占用。仅允许按列表返回的直接绑定版本释放。
+export function canReleaseLandmark(row: Landmark): row is Landmark & { containerCode: string; bindingVersion: string } {
+  return row.status === 'OCCUPIED' && row.enabled !== false && row.free !== true && row.locationCode.length <= 128 &&
+    typeof row.containerCode === 'string' && !!row.containerCode.trim() &&
+    typeof row.bindingVersion === 'string' && /^[0-9a-f]{64}$/.test(row.bindingVersion);
 }
 
 interface Page<T> {
@@ -24,6 +42,8 @@ export interface LandmarkGroup { code: string; name: string; rows: Landmark[] }
 
 const pageSize = 100;
 export const landmarkQueryApi = {
+  unbindByLocation: ({ locationCode, bindingVersion, requestId }: LandmarkUnbindRequest) =>
+    request<OperationReceipt>('/locations/unbind-by-location', 'POST', { locationCode, bindingVersion, requestId }),
   list: (scope: LandmarkScope, floorNumber: number | undefined, page: number, areaCode?: string) =>
     request<Page<Landmark>>('/locations/status', 'GET', {
       scope, ...(floorNumber !== undefined && { floorNumber }), ...(areaCode && { areaCode }), page: String(page), size: String(pageSize)
@@ -64,7 +84,9 @@ export async function readLandmarks(scope: LandmarkScope, floor: number, current
     }
     ids.add(row.locationId);
   }
-  return rows;
+  return rows.filter(row => row.enabled !== false).map(row =>
+    (row.status === 'FREE') !== (row.free === true) ? { ...row, status: 'UNKNOWN' as const } : row);
+
 }
 
 // The floor-wide query owns the card data. Area-filtered queries only identify group membership.

@@ -267,6 +267,15 @@ export function useLocationBinding() {
     if (!result || typeof result !== 'object' || 'resultType' in result || result.requestId !== input.id || result.affectedCount !== 1 ||
       typeof result.processedTime !== 'string' || !Number.isFinite(Date.parse(result.processedTime))) throw new Error('位置操作回执不完整或不一致，请核实后重试原请求');
   }
+  async function refreshReleasedSite(code: string) {
+    try {
+      const result = await api.getLocation(code);
+      if (!validLocation(result, code)) throw new Error('地标信息不完整');
+      return '';
+    } catch (error) {
+      return error instanceof Error ? error.message : '刷新地标失败';
+    }
+  }
   async function submit() {
     if (!active || busy.value || !location.value || !container.value) return;
     if (confirmation.value && confirmingTasks.value) { await cancelBlockingTasks(); return; }
@@ -285,12 +294,18 @@ export function useLocationBinding() {
         await writeOperation(true, data);
         if (!current()) return;
         attempt = null; pending.value = { ...candidate, location: undefined }; needsBindingRefresh.value = true;
-        await refreshBindingInputs(current);
+        const [warning] = await Promise.all([refreshReleasedSite(data.locationCode), refreshBindingInputs(current)]);
+        if (current() && warning && !needsBindingRefresh.value) notify('原库位已解绑，刷新原地标失败：' + warning, true);
         return;
       }
       await writeOperation(unbinding, operation(target, candidate));
       if (!current()) return;
-      clear(); notify(unbinding ? '解绑成功' : '位置绑定成功');
+      attempt = null;
+      const warning = unbinding ? await refreshReleasedSite(target.location.locationCode) : '';
+      if (!current()) return;
+      clear();
+      if (warning) notify('解绑成功，刷新地标失败：' + warning, true);
+      else notify(unbinding ? '解绑成功' : '位置绑定成功');
     });
   }
   return { location, pending, container, originalLocation, needsBindingRefresh, retryBindingRefresh, confirmation, confirmingTasks, busy, disabled, scanDisabled, canBind, canUnbind, canRequestUnbind, canCancelTasks,

@@ -1,3 +1,4 @@
+import { useVehicleLoadSummary } from './useVehicleLoadSummary';
 import { computed, ref } from 'vue';
 import { vehicleLoadingApi as api, type VehicleSlot, type LoadingBox, type LoadPair } from '../services/vehicleLoading';
 import type { Eligibility, PackingBox } from '../services/panelPacking';
@@ -15,6 +16,7 @@ const validEligibility = (value: Eligibility) => value && typeof value.allowed =
 
 interface Pair { slot: VehicleSlot; box: LoadingBox | null }
 export function useVehicleLoading() {
+  const summary = useVehicleLoadSummary();
   const pairs = ref<Pair[]>([]);
   const busy = ref(false);
   const notice = ref<{ text: string; error: boolean } | null>(null);
@@ -25,7 +27,9 @@ export function useVehicleLoading() {
   let active = true;
   let attempt: { items: LoadPair[]; id: string; fingerprint: string } | null = null;
   function notify(text: string, error = false) { notice.value = { text, error }; }
-  function clear() { generation++; pairs.value = []; busy.value = false; notice.value = null; attempt = null; }
+  function clear() {
+    summary.clear(); generation++; pairs.value = []; busy.value = false; notice.value = null; attempt = null;
+  }
   function pause() { active = false; }
   function dispose() { active = false; clear(); }
   function resume() { active = true; }
@@ -63,11 +67,14 @@ export function useVehicleLoading() {
         if (!result.eligibility?.allowed) throw new Error(result.eligibility?.reason || '当前载具库位不允许装载');
         if (result.box) throw new Error(`该载具库位已装载箱子 ${result.box.containerCode}`);
         pairs.value.push({ slot: result, box: null });
+        summary.syncSlots(pairs.value.map(pair => pair.slot.vehicle.containerCode));
       }
     });
   }
   function remove(slotCode: string) {
-    if (!busy.value && active) pairs.value = pairs.value.filter((pair) => pair.slot.slotCode !== slotCode);
+    if (busy.value || !active) return;
+    pairs.value = pairs.value.filter((pair) => pair.slot.slotCode !== slotCode);
+    summary.syncSlots(pairs.value.map(pair => pair.slot.vehicle.containerCode));
   }
   async function submit() {
     if (busy.value || !active) return;
@@ -91,9 +98,11 @@ export function useVehicleLoading() {
         !integer(result.affectedCount, 0) || result.affectedCount !== input.items.length || typeof result.processedTime !== 'string' || !Number.isFinite(Date.parse(result.processedTime))) {
         throw new Error('装载回执不完整或与本次配对不一致，请核实后重试原请求');
       }
+      const codes = pairs.value.map(pair => pair.slot.vehicle.containerCode);
       clear();
+      void summary.refresh(codes, true);
       notify('装载成功');
     });
   }
-  return { pairs, pending, completeCount, canSubmit, busy, notice, notify, clear, pause, resume, dispose, scan, remove, submit };
+  return { summary, pairs, pending, completeCount, canSubmit, busy, notice, notify, clear, pause, resume, dispose, scan, remove, submit };
 }

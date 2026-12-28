@@ -39,8 +39,18 @@ export interface LocationOperation {
   container: ContainerRef;
   containerVersion: number;
 }
-interface OperationReceipt { requestId: string; affectedCount: number; processedTime: string }
+export interface VehicleRebind {
+  requestId: string;
+  vehicleCode: string;
+  vehicleVersion: number;
+  locationCode: string;
+  version: number;
+  previousLocationCode?: string;
+  occupantVehicleCode?: string;
+}
+export interface OperationReceipt { requestId: string; affectedCount: number; processedTime: string }
 export const locationBindingApi = {
+  rebind: (data: VehicleRebind) => request<Partial<OperationReceipt>>('/locations/rebind-vehicle', 'POST', { ...data }, { acceptEmptyOk: true }),
   getLocation: (locationCode: string) => request<LocationContainers>('/locations/containers', 'GET', { locationCode }),
   getContainer: (scanCode: string) => request<ContainerCandidate>('/locations/container-candidates', 'GET', { scanCode }),
   bind: (data: LocationOperation, id = requestId()) => request<OperationReceipt>('/locations/bind-container', 'POST', { ...data, requestId: id }),

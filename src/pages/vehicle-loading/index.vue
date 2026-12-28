@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import OperationNotice from '../../components/OperationNotice.vue';
 import { ref } from 'vue';
+import VehicleLoadSummary from '../../components/VehicleLoadSummary.vue';
 import ScanInput from '../../components/ScanInput.vue';
 import { useScanPageLifecycle } from '../../composables/useScanPageLifecycle';
 import { useKeyboardScanner } from '../../composables/useKeyboardScanner';
@@ -41,7 +42,8 @@ function goBack() { if (!busy.value) uni.navigateBack(); }
     <view class="packing-top">
       <ScanInput v-model="input" :placeholder="pending ? '扫描第 ' + pairs.length + ' 对箱子编码' : '扫描载具库位号'"
         :disabled="busy" show-scan-button compact inline-errors @scan="handleScan" @error="notify($event, true)" />
-      <view class="pair-count">已完成 {{ completeCount }} 对<text v-if="pending"> · 1 对待补充箱子</text></view>
+      <VehicleLoadSummary :summary="flow.summary" />
+      <view class="pair-count">待装载 {{ completeCount }} 对<text v-if="pending"> · 1 对待补充箱子</text></view>
       <view v-if="busy" class="processing" role="status">处理中…</view>
     </view>
     <scroll-view class="material-list" :scroll-y="pairs.length > 0" :show-scrollbar="true">

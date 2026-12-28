@@ -13,6 +13,10 @@
       }
     },
     {
+      "path": "pages/box-query/index",
+      "style": { "navigationStyle": "custom", "disableScroll": true }
+    },
+    {
       "path": "pages/panel-packing/index",
       "style": {
         "navigationStyle": "custom",

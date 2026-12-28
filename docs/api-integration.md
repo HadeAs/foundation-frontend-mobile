@@ -1,19 +1,35 @@
 # 真实接口接入与联调
 
-最后更新：2026-12-25。
+最后更新于 2026-12-28。
 
-## 2026-12-25 快速发起物流任务
+## 2026-12-28 地标查询释放库位
 
-以下路径相对 `/api/v1/business/nari-logistics`。
+本次对照 [OpenAPI 2.0.1](nari-logistics.openapi.json) 的 `2026-12-28.local.1` 候选版。新增能力尚待联合评审、冻结和部署核验。以下路径相对 `/api/v1/business/nari-logistics`。
 
-- 首扫必须为起始库位。调用 `GET /logistics/options?scanCode=库位码`，核对 `origin.locationCode`，从 `destinations` 获取全部可选目标。误扫料车即使返回完整车位关系也不能进入下一步。
-- 未带出料车时，以 `GET /locations/containers` 核实库位空闲。补扫或重扫料车只读 `GET /locations/container-candidates`，沿用首扫库位的目标。手动刷新或建单返回 409 时仍以该库位码查询。不得按料车码补查目标。
-- 点选目标才提交 `POST /logistics/tasks`。使用最终料车及该车版本、首扫库位和所选目标，`taskType=GENERAL`、`destinationMode=SPECIFIED`。整车成品发货跳转也先扫库位，仅最终料车与发货料车一致时携带 `shippingNo`。
-- 联调需确认空库位能否返回起点、品牌、资格及可选目标。现有 OpenAPI 仍要求 `object` 必填，前端已兼容空库位缺少该字段或值为 null。没有有效目标时不发单。后端还需在建单时校验提交组合并完成绑定或换绑，PDA 不单独调用绑定或解绑接口。
+- `GET /locations/status` 的整层记录提供 `locationCode`、`containerCode` 和 `bindingVersion`。仅 `OCCUPIED` 且容器编码非空、绑定版本为 64 位小写十六进制字符串时可释放。传感器有物不代表存在直接绑定。区域查询不覆盖整层的占用信息。
+- 打开确认框时保留本次请求标识和所选行的绑定版本。选择“是”后调用 `POST /locations/unbind-by-location`，只传 `requestId`、`locationCode`、`bindingVersion`。不会调用 `GET /locations/containers`，也不回退到 `POST /locations/unbind-container`。位置绑定等其他页面沿用原接口。
+- 回执需匹配原请求且 `affectedCount=1`、`processedTime` 有效。成功后重查当前楼层与范围，不推定地标一定空闲。409 时废弃旧请求，刷新后由用户重新确认。超时或回执异常时保留原报文，仅手动重试。
+
+## PDA 增量接口
+
+本轮参考《PC工作台与PDA前端接口对接说明》第 3 至 6 节，快速运输按下方最新规则对接。以下三个路径均相对 `/api/v1/business/nari-logistics`，已收录在本地候选版。部署前在隔离环境的 `/v3/api-docs/frontend-runtime` 核对实现。失败展示接口原因，错误对象保留 traceId，生产端不回退模拟数据。
+
+| 接口 | 使用方式 |
+| --- | --- |
+| GET /boxes/details | 传 boxCode。新菜单由后台在常规作业下配置 MOBILE 路径 `/pages/box-query/index`、图标 `package-open`，按角色授权。 |
+| GET /vehicles/load-summary | 传 vehicleCode。装卸与料箱直接关系变更后刷新，换车同时更新新旧车。 |
+| POST /warehouse-applications/batch-submit | 缴库申请每次扫码统一查询 GET /warehouse-applications/objects。整车或一箱使用原 POST /warehouse-applications/submit。两箱及以上确认前逐箱复核 objects，整批只提交一次，传 requestId 和 boxes，每箱只传 boxCode、version。缴库页不再补扫板件或提交绑箱。 |
+
+### 快速运输
+
+- 首扫仅接受起始库位。用库位码查一次 `GET /logistics/options`，校验起点并保留目标集合、品牌、任务类型和资格。成功后本次作业不再查目标。
+- 补扫和重扫料车只调用 `GET /locations/container-candidates`，使用当前选定料车的编码和版本。PDA 不调用库位占用查询、绑定、解绑或换绑接口。更换料车的弹窗只确认本次选择。
+- 点选目标用 `POST /logistics/tasks` 提交首扫库位、选定目标、当前料车和版本。后端负责校验并处理车位关系。发货单号只随原发货料车提交。明确冲突仅提示，不自动重查目标。需要新集合时清空后重新扫库位。
+- **联调关注项**　本地 OpenAPI 的 `LogisticsOptionsResponse` 仍将 `object` 列为必填。空库位需要允许该字段为空或省略，同时返回有效的起点、目标、品牌、类型和资格。本版另有独立的 `POST /locations/rebind-vehicle`。PDA 仍按已确认流程不调用它，建单时能否由后端直接处理新组合需核实。
 
 ## 2026-12-10 地标区域与四楼入库
 
-当前契约为 `2026-12-10.landmark-area.production.1`。文档标记后端已部署，并已用生产同镜像在隔离环境验证区域筛选。PDA 联调待验收。
+该次契约为 `2026-12-10.landmark-area.production.1`。文档标记后端已部署，并已用生产同镜像在隔离环境验证区域筛选。PDA 联调待验收。
 
 - 地标看板按当前楼层（`floorNumber=1～4`）和地标范围（`scope=ALL/STANDARD`）读取 `GET /api/v1/business/nari-logistics/locations/status`。新增可选的 `areaCode` 精确匹配区域，省略或留空时查询该层全部区域。条件在分页前生效。每页最多 100 条，整层展示需要自动读取到最后一页。
 - PDA 先用整层查询取得地标和状态，再用 `GET /api/v1/business/nari-floor` 取得楼层 ID，调用 `GET /api/v1/business/nari-area` 按 `floorId` 读取启用区域的编码和名称。每个区域按相同楼层、范围和 `areaCode` 查询状态，以 `locationId` 匹配整层结果。未匹配或匹配多个区域的地标归入楼层分组。区域查询失败仍展示整层地标。PDA 账号对基础资料接口的读取权限待联调。
@@ -99,7 +115,7 @@
 
 - 默认固定地址：`http://172.25.2.25:8088`，不再提供环境预设切换。登录页勾选“使用自定义环境地址”后使用设置弹框保存的IPv4地址（可带端口及HTTP/HTTPS协议）；省略协议补HTTP，启用却未有效配置时禁止登录。地址和开关缓存在设备本地，关闭开关不删除地址。
 - 在库房作业的两条 MOBILE 菜单记录中维护 `sys_menu.menu_name`。将 `/pages/receiving/index` 配置为“缴库接收”，将 `/pages/pending-receiving/index` 配置为“缴库待接收”。首页直接展示 `auth/me` 返回的 `menuName`。
-- 首页每次显示时通过当前会话调用`GET /api/v1/auth/me`获取授权菜单，不使用`/system/menus`全量管理接口。需要返回`menus`数组（无权限返回空数组）及PDA根目录、分类祖先；各层均为`MOBILE`、启用且可见。仅展示已注册的21个本地作业页面中已授权且可见的入口，按`sortNo`排序；加载失败或缺少menus时不回退全部入口。前端仅控制首页展示，服务端继续校验业务权限。
+- 首页每次显示时通过当前会话调用`GET /api/v1/auth/me`获取授权菜单，不使用`/system/menus`全量管理接口。需要返回`menus`数组（无权限返回空数组）及PDA根目录、分类祖先；各层均为`MOBILE`、启用且可见。仅展示已注册的22个本地作业页面中已授权且可见的入口，按`sortNo`排序；加载失败或缺少menus时不回退全部入口。前端仅控制首页展示，服务端继续校验业务权限。
 - App 使用登录环境的基础地址，后续请求携带真实登录返回的 Bearer Token。
 - H5 默认服务器使用同源 `/api`。`npm run dev:h5` 启动的 Vite 代理转发至默认地址；生产 H5 需由 Web 服务配置 `/api` 反向代理。自定义地址使用绝对URL直连，后端需允许页面来源跨域，HTTPS页面不能直连HTTP混合内容。浏览器预览静态构建产物不会自动获得 Vite 开发代理。
 - 登录成功后服务器地址固定在会话中；业务接口、退出登录、WGT参数查询及相对下载接口均使用该地址，修改登录设置不会改写现有会话。

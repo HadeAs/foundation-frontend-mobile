@@ -4,6 +4,7 @@ import { panelPackingApi as panels } from '../panelPacking';
 import { vehicleLoadingApi as loading } from '../vehicleLoading';
 import { locationBindingApi as locations } from '../locationBinding';
 import { landmarkQueryApi } from '../landmarkQuery';
+import { containerDetailsApi } from '../containerDetails';
 import { warehouseApplicationApi as application } from '../warehouseApplication';
 import { receivingApi as receiving } from '../receiving';
 import { pendingReceivingApi as pending } from '../pendingReceiving';
@@ -27,7 +28,14 @@ const locationOperation = { locationCode: '位置/1', version: 2, container: obj
 const logisticsInput = { requestId, object, version: 2, vendor: 'STANDARD' as const, taskType: 'GENERAL' as const,
   originLocationCode: '起点/1', destinationMode: 'SPECIFIED' as const, destinationLocationCode: '终点/2' };
 const prefix = '/api/v1/business/nari-logistics';
+const responses: Record<string, unknown> = {
+  '/boxes/details': { boxCode: '001', version: 1, contentState: 'EMPTY', runtimeUsage: 'MATERIAL', totalQuantity: 0, orderCount: 0, bindings: [] },
+  '/vehicles/load-summary': { vehicleCode: '002', loadedBoxCount: 1, totalMaterialQuantity: 3, orderCount: 1 },
+  '/locations/unbind-by-location': { requestId, affectedCount: 1, processedTime: '2026-12-28T04:00:00Z' }
+};
 const cases: [string, string, () => Promise<unknown>][] = [
+  ['get', '/boxes/details', () => containerDetailsApi.box('001')],
+  ['get', '/vehicles/load-summary', () => containerDetailsApi.summary('002')],
   ['get', '/boxes/bindings', () => panels.getBox('箱/1')],
   ['get', '/panels', () => panels.getPanel('板件/1')],
   ['post', '/panels/joint-candidates/query', () => panels.getJoint(['板件/1'])],
@@ -57,12 +65,18 @@ const cases: [string, string, () => Promise<unknown>][] = [
   ['get', '/locations/status', () => landmarkQueryApi.list('ALL', undefined, 1)],
   ['get', '/locations/status', () => landmarkQueryApi.list('STANDARD', 4, 2)],
   ['get', '/locations/status', () => landmarkQueryApi.list('STANDARD', 2, 1, '2F05')],
+  ['post', '/locations/unbind-by-location', () => landmarkQueryApi.unbindByLocation({
+    locationCode: '位置/1', bindingVersion: 'ab01'.repeat(16), requestId
+  })],
   ['get', '/locations/container-candidates', () => locations.getContainer(object.containerCode)],
   ['post', '/locations/bind-container', () => locations.bind(locationOperation)],
   ['post', '/locations/unbind-container', () => locations.unbind(locationOperation)],
   ['get', '/warehouse-applications/objects', () => application.getObject(object.containerCode)],
   ['get', '/boxes/materials', () => application.getMaterials('箱/1')],
   ['post', '/warehouse-applications/submit', () => application.submit(object, 2)],
+  ['post', '/warehouse-applications/batch-submit', () => application.submitBatch({
+    requestId, boxes: [{ boxCode: '001', version: 1 }, { boxCode: '002', version: 2 }]
+  })],
   ['get', '/receiving/tasks', () => receiving.query(object.containerCode)],
   ['get', '/receiving/tasks', () => receiving.query(object.containerCode, '9007199254741001')],
   ['get', '/receiving/tasks', () => receiving.query(object.containerCode, { applicationId: '9007199254741002' })],
@@ -140,7 +154,8 @@ function checkFields(value: unknown, schema: Schema) {
   if (schema.format === 'uuid') expect(value).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
 }
 const network = vi.fn((options: UniNamespace.RequestOptions) => {
-  options.success?.({ statusCode: 200, data: { code: 0, data: { backend: true } }, header: {}, cookies: [] });
+  const data = responses[options.url.slice(prefix.length)] ?? { backend: true };
+  options.success?.({ statusCode: 200, data: { code: 0, data }, header: {}, cookies: [] });
   return { abort() {}, onHeadersReceived() {}, offHeadersReceived() {} };
 });
 beforeEach(() => {
@@ -173,6 +188,8 @@ describe('documented Nari requests', () => {
       .filter((method) => ['get', 'post'].includes(method)).map((method) => `${method} ${path}`));
     const active = [...new Set(cases.map(([method, path]) => `${method} ${prefix}${path}`))];
     const notYetIntegrated = [
+      `get ${prefix}/workbench/services`, // PC 工作台
+      `post ${prefix}/locations/rebind-vehicle`, // 快速运输不在 PDA 端换绑
       `get ${prefix}/ass-handover-config`,
       `get ${prefix}/logistics/cancellable-tasks`,
       `post ${prefix}/line-side/inbounds/{id}/sync`,
@@ -181,7 +198,7 @@ describe('documented Nari requests', () => {
       `get ${prefix}/receiving/not-shelving-records/{id}`
     ];
     expect([...active, ...notYetIntegrated].sort()).toEqual(documented.sort());
-    expect(active).toHaveLength(57);
+    expect(active).toHaveLength(61);
   });
   it.each(['all', 'selected'] as const)('preserves the original request UUID for manually replayed %s panel unbind', async mode => {
     if (mode === 'all') await panels.unbindAll('箱/1', 2, requestId);
@@ -227,7 +244,7 @@ describe('documented Nari requests', () => {
     await expect(receiving.confirm({ ...operation, taskId: '1', object })).rejects.toThrow();
   });
   it.each(cases)('%s %s follows the current contract', async (method, path, invoke) => {
-    await expect(invoke()).resolves.toEqual({ backend: true });
+    await expect(invoke()).resolves.toEqual(responses[path] ?? { backend: true });
     expect(network).toHaveBeenCalledOnce();
     const options = network.mock.calls[0][0];
     const substitutions: Record<string, string> = { taskId: '9007199254741001', id: '9007199254741002', areaCode: '区域/1', requestId };
@@ -244,6 +261,9 @@ describe('documented Nari requests', () => {
       }
     } else {
       checkFields(data, op.requestBody!.content['application/json'].schema);
+      if (path === '/locations/unbind-by-location') {
+        expect(data).toEqual({ locationCode: '位置/1', bindingVersion: 'ab01'.repeat(16), requestId });
+      }
       if (path === '/logistics/tasks') {
         expect(data.destinationMode).toBe('SPECIFIED');
         expect(data.destinationLocationCode).toBe('终点/2');

@@ -1,3 +1,4 @@
+import { useVehicleLoadSummary } from './useVehicleLoadSummary';
 import { computed, ref, shallowRef } from 'vue';
 import { boxVehicleBindingApi as api, type DirectVehicleBindings, type DirectBoxCandidate, type DirectBindingReceipt,
   type DirectBindRequest, type DirectUnbindAllRequest } from '../services/boxVehicleBinding';
@@ -15,6 +16,7 @@ function validBindings(value: DirectVehicleBindings) {
 }
 
 export function useBoxVehicleBinding() {
+  const summary = useVehicleLoadSummary();
   const vehicle = shallowRef<DirectVehicleBindings | null>(null);
   const review = shallowRef<DirectVehicleBindings | null>(null);
   const rebind = shallowRef<DirectBoxCandidate | null>(null);
@@ -29,6 +31,7 @@ export function useBoxVehicleBinding() {
   let attempt: { action: 'bind' | 'unbind'; data: DirectBindRequest | DirectUnbindAllRequest; fingerprint: string } | null = null;
   function notify(text: string, error = false) { notice.value = { text, error }; }
   function clear() {
+    summary.clear();
     generation++; vehicle.value = null; review.value = null; rebind.value = null;
     pending.value = []; notice.value = null; busy.value = false; attempt = null;
   }
@@ -55,6 +58,7 @@ export function useBoxVehicleBinding() {
         const result = await api.getVehicle(code);
         if (!current()) return;
         if (!validBindings(result) || result.vehicle.vehicleCode !== code) throw new Error('料车信息不完整或与扫描编码不一致，请重新扫描');
+        void summary.refresh([code]);
         if (result.bindingCount) review.value = result;
         else vehicle.value = result;
       } else {
@@ -119,6 +123,7 @@ export function useBoxVehicleBinding() {
       ensureReceipt(result, input);
       if (result.bindingCount !== 0) throw new Error('解绑回执未返回空列表，请核实后重试原请求');
       attempt = null; vehicle.value = result; review.value = null;
+      void summary.refresh([input.vehicleCode]);
       notify('一键解绑成功，可继续扫描料箱');
     });
   }
@@ -140,9 +145,11 @@ export function useBoxVehicleBinding() {
           (!item.expectedBinding || line.bindingId !== item.expectedBinding.bindingId || line.bindingVersion > item.expectedBinding.bindingVersion)))) {
         throw new Error('绑定回执缺少本次料箱或关系不一致，请核实后重试原请求');
       }
-      clear(); notify('料箱绑车成功');
+      clear();
+      void summary.refresh([input.vehicleCode, ...input.items.flatMap(item => item.expectedBinding ? [item.expectedBinding.vehicleCode] : [])], true);
+      notify('料箱绑车成功');
     });
   }
-  return { vehicle, review, rebind, pending, busy, disabled, notice, canSubmit, notify, clear, pause, resume, dispose,
+  return { summary, vehicle, review, rebind, pending, busy, disabled, notice, canSubmit, notify, clear, pause, resume, dispose,
     scan, keepBindings, chooseRebind, remove, unbindAll, submit };
 }

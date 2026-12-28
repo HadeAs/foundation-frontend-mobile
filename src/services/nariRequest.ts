@@ -5,7 +5,7 @@ import { getRequestBaseUrl } from './environment';
 const prefix = '/api/v1/business/nari-logistics';
 
 export class ApiRequestError extends Error {
-  constructor(message: string, public readonly statusCode: number, public readonly data?: unknown) { super(message); }
+  constructor(message: string, public readonly statusCode: number, public readonly data?: unknown, public readonly traceId?: string) { super(message); }
 }
 
 export function request<T>(path: string, method: 'GET' | 'POST', data: Record<string, unknown>): Promise<T>;
@@ -21,12 +21,12 @@ export async function request<T>(path: string, method: 'GET' | 'POST', data: Rec
       header: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       timeout: 15000,
       success(response) {
-        const body = response.data as { code?: number; message?: string; data?: T } | null;
+        const body = response.data as { code?: number; message?: string; traceId?: string; data?: T } | null;
         if (response.statusCode >= 200 && response.statusCode < 300 && body?.code === 0 &&
           (body.data != null || (options?.acceptEmptyOk && body.message === 'ok'))) {
           resolve(body.data ?? null);
         } else {
-          reject(new ApiRequestError(body?.message || (response.statusCode === 401 ? '登录已失效，请重新登录' : '请求失败，请稍后重试'), response.statusCode, body?.data));
+          reject(new ApiRequestError(body?.message || (response.statusCode === 401 ? '登录已失效，请重新登录' : '请求失败，请稍后重试'), response.statusCode, body?.data, body?.traceId));
         }
       },
       fail: () => reject(new Error('网络异常，未能确认处理结果，请核实后重试'))

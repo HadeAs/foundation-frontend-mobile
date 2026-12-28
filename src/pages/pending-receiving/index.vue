@@ -69,7 +69,7 @@ onBackPress(() => {
           <view class="rows">
             <view v-for="task in items" :key="task.applicationId" class="task-record">
               <view class="record-row">
-                <checkbox-group v-if="!scannedCode && task.object.containerType === 'BOX'" class="selection-control" @change="flow.toggle(task)">
+                <checkbox-group v-if="!scannedCode && task.object.containerType === 'BOX' && task.totalBoxCount === 1" class="selection-control" @change="flow.toggle(task)">
                   <checkbox :key="String(singleLoads.has(task.applicationId))" :id="`select-${task.applicationId}`" :value="task.applicationId" :checked="selectionById.has(task.applicationId)"
                     :disabled="selectionLocked || singleLoads.has(task.applicationId) || task.totalBoxCount !== 1 || task.receivedBoxCount !== 0" color="#0D9496" :aria-label="`选择料箱 ${task.object.containerCode}`" />
                 </checkbox-group>
@@ -86,9 +86,9 @@ onBackPress(() => {
                       <button class="view-application" @tap="openApplication(task)">选择此申请 ›</button>
                     </template>
                   </view>
-                  <label :for="!scannedCode && task.object.containerType === 'BOX' ? `select-${task.applicationId}` : undefined">
-                    <view class="record-meta">{{ task.object.containerType === 'BOX' ? '箱号' : '载具号' }} {{ task.object.containerCode }}</view>
-                    <view v-if="!scannedCode && task.object.containerType === 'VEHICLE' && selectionById.has(task.applicationId)" class="record-meta">已选 {{ selectionById.get(task.applicationId)?.boxCodes.length }} 箱</view>
+                  <label :for="!scannedCode && task.object.containerType === 'BOX' && task.totalBoxCount === 1 ? `select-${task.applicationId}` : undefined">
+                    <view class="record-meta">{{ task.object.containerType === 'BOX' ? (task.totalBoxCount > 1 ? '无车多箱' : '箱号 ' + task.object.containerCode) : '载具号 ' + task.object.containerCode }}</view>
+                    <view v-if="!scannedCode && (task.object.containerType === 'VEHICLE' || task.totalBoxCount > 1) && selectionById.has(task.applicationId)" class="record-meta">已选 {{ selectionById.get(task.applicationId)?.boxCodes.length }} 箱</view>
                     <view class="record-meta">库位号 {{ task.object.location?.locationCode || '—' }}</view>
                     <view class="record-meta">接收状态 <text class="receiving-progress">{{ task.statusName }} · 实收 {{ task.receivedBoxCount }}/{{ task.totalBoxCount }} 箱</text></view>
                     <view class="record-meta">创建时间 {{ displayTaskTime(task.createdTime) }}</view>

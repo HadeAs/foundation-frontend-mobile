@@ -5,17 +5,28 @@ import { ApiRequestError, requestId } from '../services/nariRequest';
 const text = (value: unknown, max = 128): value is string => typeof value === 'string' && !!value.trim() && value.length <= max;
 const integer = (value: unknown, min = 1) => typeof value === 'number' && Number.isInteger(value) && value >= min && value <= 2147483647;
 const optionalText = (value: unknown) => value === undefined || text(value);
-function validBox(value: BoxBindings, code: string) {
+export function validBox(value: BoxBindings, code: string, forWarehouse = false) {
   return value && value.box?.containerType === 'BOX' && value.box.containerCode === code && integer(value.box.version) &&
     ['EMPTY', 'LOADED', 'UNKNOWN'].includes(value.contentState) && value.empty === (value.contentState === 'EMPTY') &&
     (value.runtimeUsage === undefined || ['MATERIAL', 'FIXTURE'].includes(value.runtimeUsage)) && integer(value.totalQuantity, 0) &&
     typeof value.eligibility?.allowed === 'boolean' && (value.eligibility.allowed || text(value.eligibility.reason, 500)) &&
     Array.isArray(value.bindings) && value.bindings.every((item) => item && text(item.id) && integer(item.version) &&
-      text(item.materialCode) && text(item.materialBatch) && optionalText(item.materialName) && optionalText(item.unit) && text(item.orderNo) &&
-      (item.bindingMode === 'BY_CODE' ? text(item.panelCode) && item.quantity === 1 : item.bindingMode === 'BY_ORDER' && item.panelCode === undefined && integer(item.quantity))) &&
+      text(item.materialCode) && text(item.materialBatch) && optionalText(item.materialName) && optionalText(item.unit) && (text(item.orderNo) || forWarehouse && item.orderNo === '') &&
+      (item.bindingMode === 'BY_CODE' ? text(item.panelCode) && (forWarehouse ? integer(item.quantity) : item.quantity === 1) : item.bindingMode === 'BY_ORDER' && item.panelCode === undefined && integer(item.quantity))) &&
     new Set(value.bindings.map((item) => item.id)).size === value.bindings.length &&
     value.totalQuantity === value.bindings.reduce((sum, item) => sum + item.quantity, 0) &&
     (value.contentState !== 'EMPTY' || value.bindings.length === 0);
+}
+export function ensurePanel(panel: Panel) {
+  if (!panel || !text(panel.panelCode) || !text(panel.materialCode) || !text(panel.orderNo) ||
+    !optionalText(panel.materialName) || !optionalText(panel.materialBatch)) throw new Error('板件信息不完整，请联系管理员');
+  if (!panel.eligibility?.allowed) throw new Error(panel.eligibility?.reason || '当前板件不可绑定');
+  if (panel.currentBoxCode) throw new Error(`板件已绑定至箱 ${panel.currentBoxCode}`);
+}
+export function validReceipt(value: BoxReceipt, code: string, version: number, id?: string) {
+  return value && !('resultType' in value) && (id === undefined || value.requestId === id) &&
+    integer(value.affectedCount, 0) && Number.isFinite(Date.parse(value.processedTime)) &&
+    value.box?.boxCode === code && integer(value.box.version) && value.box.version > version && integer(value.box.materialQuantity, 0);
 }
 interface BindInput { boxCode: string; version: number; panelCodes: string[]; options: BoxBindOptions & { requestId: string } }
 
@@ -61,12 +72,6 @@ export function usePanelPacking() {
       if (id === generation) busy.value = false;
     }
   }
-  function ensurePanel(panel: Panel) {
-    if (!panel || !text(panel.panelCode) || !text(panel.materialCode) || !text(panel.orderNo) ||
-      !optionalText(panel.materialName) || !optionalText(panel.materialBatch)) throw new Error('板件信息不完整，请联系管理员');
-    if (!panel.eligibility?.allowed) throw new Error(panel.eligibility?.reason || '当前板件不可绑定');
-    if (panel.currentBoxCode) throw new Error(`板件已绑定至箱 ${panel.currentBoxCode}`);
-  }
   function knownCodes() {
     return new Set([...box.value!.bindings.map((item) => item.panelCode), ...pending.value.map((item) => item.panelCode)]);
   }
@@ -103,11 +108,6 @@ export function usePanelPacking() {
     box.value = review.value;
     review.value = null;
     if (!canStage.value) notify('当前箱使用数量绑箱，请先一键解绑后再扫码绑箱', true);
-  }
-  function validReceipt(value: BoxReceipt, code: string, version: number, id?: string) {
-    return value && !('resultType' in value) && (id === undefined || value.requestId === id) &&
-      integer(value.affectedCount, 0) && Number.isFinite(Date.parse(value.processedTime)) &&
-      value.box?.boxCode === code && integer(value.box.version) && value.box.version > version && integer(value.box.materialQuantity, 0);
   }
   async function unbindAll() {
     if (!review.value) return;

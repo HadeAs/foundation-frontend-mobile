@@ -1,3 +1,4 @@
+import { useVehicleLoadSummary } from './useVehicleLoadSummary';
 import { computed, ref, shallowRef } from 'vue';
 import { boxVehicleBindingApi as api, type DirectVehicleBindings, type DirectUnbindAllRequest,
   type DirectUnbindSelectedRequest } from '../services/boxVehicleBinding';
@@ -15,6 +16,7 @@ function validBindings(value: DirectVehicleBindings) {
 }
 
 export function useBoxVehicleUnbinding() {
+  const summary = useVehicleLoadSummary();
   const vehicle = shallowRef<DirectVehicleBindings | null>(null);
   const selected = ref<string[]>([]);
   const confirmation = ref<'all' | 'selected' | null>(null);
@@ -30,6 +32,7 @@ export function useBoxVehicleUnbinding() {
   let attempt: { mode: 'all' | 'selected'; input: DirectUnbindAllRequest | DirectUnbindSelectedRequest; fingerprint: string } | null = null;
   function notify(text: string, error = false) { notice.value = { text, error }; }
   function clear() {
+    summary.clear();
     generation++; vehicle.value = null; selected.value = []; confirmation.value = null;
     busy.value = false; notice.value = null; attempt = null;
   }
@@ -65,6 +68,7 @@ export function useBoxVehicleUnbinding() {
       const result = await api.getVehicle(code);
       if (!current()) return;
       if (!validBindings(result) || result.vehicle.vehicleCode !== code) throw new Error('料车直接绑定信息不完整或与扫描编码不一致，请重新扫描');
+      void summary.refresh([code]);
       vehicle.value = result;
     });
   }
@@ -101,9 +105,11 @@ export function useBoxVehicleUnbinding() {
         item.bindingId === line.bindingId && item.bindingVersion === line.bindingVersion && item.box.boxCode === line.box.boxCode && item.box.version === line.box.version))) {
         throw new Error('解绑回执与本次关系不一致，请核实后重试原请求');
       }
-      clear(); notify('料箱解绑成功');
+      clear();
+      void summary.refresh([input.vehicleCode], true);
+      notify('料箱解绑成功');
     });
   }
-  return { vehicle, bindings, selected, confirmation, busy, disabled, notice, canUnbindAll, canUnbindSelected, confirmCount,
+  return { summary, vehicle, bindings, selected, confirmation, busy, disabled, notice, canUnbindAll, canUnbindSelected, confirmCount,
     notify, clear, pause, resume, dispose, scan, toggle, requestUnbind, cancel, submit };
 }

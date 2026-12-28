@@ -55,20 +55,30 @@ describe('logistics creation', () => {
     await finish(flow.scan('KW-LOG-LONG'));
     expect(flow.vehicle.value?.containerCode).toBe('CAR-LOG-LONG');
     expect(flow.candidates.value).toHaveLength(225);
-    expect(flow.expanded.value).toEqual(['F1']);
+    expect(flow.expandedFloor.value).toBe('F1');
     flow.filter('缓存区');
     expect(flow.visible.value.every(t => t.areaName === '缓存区')).toBe(true);
-    expect(flow.expanded.value).toEqual(['F1', 'F2']);
+    expect(flow.floors.value.map(floor => floor.code)).toEqual(['F1', 'F2']);
+    expect(flow.expandedFloor.value).toBe('F1');
+    flow.toggleFloor('F2');
+    expect(flow.expandedFloor.value).toBe('F2');
+    await flow.submit(flow.floors.value[0].items[0]);
+    expect(transport).toHaveBeenCalledTimes(2);
+    flow.filter('无匹配地标');
+    expect(flow.expandedFloor.value).toBeNull();
     flow.filter(' dest-225 ');
+    expect(flow.expandedFloor.value).toBe('F2');
     expect(flow.visible.value.map(t => t.locationCode)).toEqual(['DEST-225']);
     await flow.submit(flow.candidates.value[0]);
     flow.toggleFloor('F2');
+    expect(flow.expandedFloor.value).toBeNull();
     await flow.submit(flow.visible.value[0]);
     expect(transport).toHaveBeenCalledTimes(2);
     flow.toggleFloor('F2');
     await finish(flow.submit(flow.visible.value[0]));
     expect(transport.mock.lastCall?.[0].data).toMatchObject({ destinationLocationCode: 'DEST-225' });
     expect(flow.search.value).toBe('');
+    expect(flow.expandedFloor.value).toBeNull();
   });
   it('replays backend vendor/type and version, submits once and clears after success', async () => {
     for (const [code, vendor, taskType] of [['KW-LOG-HIK', 'HIKVISION', 'GENERAL'], ['KW-LOG-PROCESS', 'STANDARD', 'GENERAL']]) {
@@ -89,14 +99,14 @@ describe('logistics creation', () => {
       expect(flow.notice.value?.text).toContain('未结束物流任务');
     }
   });
-  it('keeps the source on explicit failure and uses a new UUID after refresh and a fresh tap', async () => {
+  it('keeps the source on explicit failure and uses a new UUID on a fresh tap without reloading destinations', async () => {
     const flow = useLogisticsCreation();
     await finish(flow.scan('KW-LOG-FAIL'));
     const create = vi.spyOn(api, 'create');
     await finish(flow.submit(flow.candidates.value[0]));
-    expect(flow.issue.value).toBe('物流任务创建失败：目标位置暂不可用');
+    expect(flow.notice.value?.text).toBe('物流任务创建失败：目标位置暂不可用');
     expect(flow.vehicle.value?.containerCode).toBe('CAR-LOG-FAIL');
-    await finish(flow.refresh());
+    expect(flow.candidates.value.length).toBeGreaterThan(0);
     expect(create).toHaveBeenCalledOnce();
     await finish(flow.submit(flow.candidates.value[0]));
     expect(create.mock.calls[0][0].requestId).not.toBe(create.mock.calls[1][0].requestId);

@@ -164,7 +164,7 @@ export function usePendingReceiving() {
   function saveBoxes(task: PendingApplication, boxes: NotShelvingBox[], remainingCount: number) {
     selected.value = selected.value.filter(group => group.applicationId !== task.applicationId);
     if (boxes.length) selected.value.push({ applicationId: task.applicationId, applicationNo: task.applicationNo, version: task.version,
-      boxCodes: boxes.map(box => box.boxCode?.trim() || (task.object.containerType === 'BOX' ? task.object.containerCode : '箱明细 ' + box.warehouseRecordBoxId)),
+      boxCodes: boxes.map(box => box.boxCode?.trim() || (task.object.containerType === 'BOX' && task.totalBoxCount === 1 ? task.object.containerCode : '箱明细 ' + box.warehouseRecordBoxId)),
       boxDetailIds: boxes.map(box => box.warehouseRecordBoxId), remainingCount });
   }
   async function toggle(task: PendingApplication) {
@@ -192,7 +192,7 @@ export function usePendingReceiving() {
   async function openPicker(task: PendingApplication) {
     if (!active || pickerLoading.value || (picker.value ? picker.value.applicationId !== task.applicationId : selectionLocked.value)) return;
     const row = currentRow(task);
-    if (!row || row.object.containerType !== 'VEHICLE' || row.receivedBoxCount === row.totalBoxCount) return;
+    if (!row || (row.object.containerType !== 'VEHICLE' && row.totalBoxCount === 1) || row.receivedBoxCount === row.totalBoxCount) return;
     const current = ++pickerRevision;
     picker.value = row; candidates.value = []; draftBoxes.value = []; pickerError.value = ''; pickerLoading.value = true;
     try {

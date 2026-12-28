@@ -20,6 +20,7 @@ export interface MobileMenuGroup { id: number; name: string; menus: MobileMenu[]
 
 // Local page/icon registry only; authorization and presentation order come from auth/me.
 const pageIcons: Record<string, string> = {
+  '/pages/box-query/index': 'package-open',
   '/pages/panel-packing/index': 'scan-line',
   '/pages/order-packing/index': 'list-plus',
   '/pages/panel-unbinding/index': 'package-minus',

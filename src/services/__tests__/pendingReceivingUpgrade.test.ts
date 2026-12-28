@@ -30,6 +30,18 @@ describe('pending applications not shelving', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it('部分接收的无车多箱申请使用剩余箱选择器', async () => {
+    const row = { ...task(), object: rows[0].object };
+    const boxes = [option('401', 'B2'), option('402', 'B3')];
+    vi.spyOn(api, 'query').mockResolvedValue(page([row]));
+    vi.mocked(api.options).mockResolvedValue(options(row, boxes));
+    const flow = usePendingReceiving();
+    await flow.query(); await flow.openPicker(row);
+    expect(flow.candidates.value).toEqual(boxes);
+    flow.draftBoxes.value = ['402']; flow.applyPicker();
+    expect(flow.vehicleCheckState(row.applicationId)).toBe('mixed');
+  });
+
   it('reads every sorted record page with the exact application ID and sums quantities by material and order', async () => {
     const id = '9223372036854775806';
     const row = { materialCode: '00031', orderNo: '000062', quantity: 2 };

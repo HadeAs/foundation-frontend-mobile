@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import OperationNotice from '../../components/OperationNotice.vue';
+import WarehouseBatchCard from '../../components/WarehouseBatchCard.vue';
 import PendingSubmission from '../../components/PendingSubmission.vue';
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { onBackPress } from '@dcloudio/uni-app';
 import ScanInput from '../../components/ScanInput.vue';
 import { useScanPageLifecycle } from '../../composables/useScanPageLifecycle';
@@ -12,12 +13,24 @@ import type { MaterialLine } from '../../services/vehicleLoading';
 import MaterialRows from '../../components/MaterialRows.vue';
 
 const flow = useWarehouseApplication();
-const { pending, storageError, object, orders, completedVehicle, busy, writing, disabled, canSubmit, notice, notify, clear, resume, scan, submit } = flow;
+const { pending, storageError, object, orders, completedVehicle, busy, writing, disabled, canSubmit, notice, notify,
+  clear, resume, scan, submit, boxes, totals, collecting, batchPending, removeBox } = flow;
 const contentStateNames = { UNKNOWN: '未确认', EMPTY: '已确认空载', LOADED: '已确认非空' };
 const input = ref('');
+const cards = computed(() => boxes.value.map((row, index) => ({ row, index })).reverse());
+const detailCode = ref('');
+const batchDetail = computed(() => boxes.value.find(row => row.object.containerCode === detailCode.value));
+const scrollTarget = ref('');
+async function scrollToBox(index: number) {
+  if (!collecting.value) return;
+  scrollTarget.value = '';
+  await nextTick();
+  scrollTarget.value = 'batch-card-' + index;
+}
+watch(boxes, () => { detailCode.value = ''; scrollTarget.value = ''; });
 const expanded = ref<string[]>([]);
 const selection = ref<{ orderNo: string; boxes: { boxCode: string; materials: MaterialLine[] }[] } | null>(null);
-const scanDisabled = computed(() => disabled.value || !!selection.value);
+const scanDisabled = computed(() => disabled.value || !!selection.value || !!batchDetail.value);
 const boxOrders = computed(() => {
   const result = new Map<string, { orderNo: string; quantity: number; materials: MaterialLine[] }[]>();
   for (const order of orders.value) {
@@ -37,11 +50,16 @@ const isActive = useScanPageLifecycle(flow, input);
 async function handleScan(value: string) {
   if (!isActive() || scanDisabled.value) return;
   input.value = '';
-  await scan(value);
+  await scan(value, scrollToBox);
 }
 usePdaScanner(handleScan);
 const { reset: resetKeyboard } = useKeyboardScanner(handleScan, scanDisabled);
-function clearPage() { if (!disabled.value) { clear(); input.value = ''; resetKeyboard(); } }
+function clearPage() {
+  if (scanDisabled.value) return;
+  clear();
+  input.value = '';
+  resetKeyboard();
+}
 function dismissWarehouseLogistics() {
   if (isActive() && !busy.value) { completedVehicle.value = null; notice.value = null; }
 }
@@ -61,6 +79,7 @@ function openWarehouseLogistics() {
 }
 function goBack() { if (!busy.value) uni.navigateBack(); }
 onBackPress(() => {
+  if (batchDetail.value) { detailCode.value = ''; return true; }
   if (completedVehicle.value) { dismissWarehouseLogistics(); return true; }
   if (selection.value) { selection.value = null; return true; }
   return busy.value;
@@ -70,14 +89,15 @@ onBackPress(() => {
 <template>
   <view class="app-page application-page">
     <view class="app-nav">
-      <button class="nav-back" :disabled="busy || !!selection || !!completedVehicle" @tap="goBack">‹ 返回</button>
+      <button class="nav-back" :disabled="busy || !!selection || !!batchDetail || !!completedVehicle" @tap="goBack">‹ 返回</button>
       <view class="app-nav__title">缴库申请</view><view />
     </view>
     <OperationNotice :text="notice?.text" :error="notice?.error" />
     <view class="scan-top">
-      <ScanInput v-model="input" placeholder="扫描或输入载具/箱子编码" :disabled="scanDisabled" show-scan-button compact inline-errors
-        @scan="handleScan" @error="notify($event, true)" />
-      <view v-if="object" class="card object-card">
+      <ScanInput v-model="input" :placeholder="collecting ? '继续扫描或输入料箱编码' : '扫描或输入载具/箱子编码'"
+        :disabled="scanDisabled" show-scan-button compact inline-errors @scan="handleScan" @error="notify($event, true)" />
+      <view v-if="collecting" class="batch-count">待申请 {{ boxes.length }} 箱 · {{ totals.quantity }} 件 · {{ totals.orders }} 个订单</view>
+      <view v-else-if="object" class="card object-card">
         <view class="card-heading"><text>对象信息</text><text class="tag">{{ object.object.containerType === 'VEHICLE' ? '载具' : '料箱' }}</text></view>
         <view class="info"><text>扫描编码</text><text>{{ object.scanCode }}</text></view>
         <view class="info"><text>容器编号</text><text>{{ object.object.containerCode }}</text></view>
@@ -91,7 +111,21 @@ onBackPress(() => {
       <PendingSubmission v-if="(pending && !writing) || storageError" :code="pending?.input.object.containerCode" :request-id="pending?.input.requestId"
         :hint="storageError ? undefined : '可继续扫描其他箱或料车。核实本容器结果后，可重试原请求。'"
         :reason="pending?.reason" :storage-error="storageError" :busy="busy" @reload="resume" />
-      <view v-else-if="!object" class="card empty">请先扫描作业对象<view class="empty-hint">识别后查看关联信息，再确认提交</view></view>
+      <scroll-view v-else-if="batchPending && !writing" class="list-scroll" scroll-y>
+        <view class="card">
+          <view class="card-heading">整批申请待核实</view>
+          <view class="info">{{ batchPending.reason }}</view>
+          <view class="info">{{ batchPending.input.requestId }}</view>
+          <view v-for="item in batchPending.input.boxes" :key="item.boxCode" class="info">{{ item.boxCode }}</view>
+        </view>
+      </scroll-view>
+      <view v-else-if="!object" class="card empty">请先扫描料车或料箱<view class="empty-hint">可连续扫描多个料箱，一次确认申请</view></view>
+      <scroll-view v-else-if="collecting" class="list-scroll" scroll-y :scroll-into-view="scrollTarget">
+        <view v-for="{ row, index } in cards" :key="row.object.containerCode" :id="'batch-card-' + index">
+          <WarehouseBatchCard :row="row" :index="index" :locked="scanDisabled"
+            @details="detailCode = row.object.containerCode" @remove="removeBox(row.object.containerCode)" />
+        </view>
+      </scroll-view>
       <view v-else-if="!object.totalMaterialQuantity && object.scanType === 'BOX'" class="card empty">当前对象无可处理物料<view class="empty-hint">请核对对象或扫描其他容器</view></view>
       <scroll-view v-else-if="object.scanType === 'VEHICLE'" class="list-scroll" scroll-y>
         <view class="card">
@@ -129,7 +163,23 @@ onBackPress(() => {
     </view>
     <view class="footer">
       <button :disabled="scanDisabled" @tap="clearPage">清空页面</button>
-      <button class="primary" :disabled="!canSubmit || !!selection" @tap="submit">{{ writing ? '提交中…' : pending ? '重试原请求' : '确认申请' }}</button>
+      <button class="primary" :disabled="!canSubmit || scanDisabled" @tap="submit">
+        {{ writing ? '提交中…' : pending || batchPending ? '重试原请求' : collecting ? '确认申请（' + boxes.length + ' 箱）' : '确认申请' }}
+      </button>
+    </view>
+    <view v-if="batchDetail" class="modal-mask">
+      <view class="modal detail-modal" role="dialog" aria-modal="true" aria-label="箱内物料">
+        <view class="detail-heading">
+          <text class="modal-title">箱内物料</text>
+          <text class="detail-summary">{{ detailCode }} · {{ batchDetail.totalMaterialQuantity }} 件</text>
+        </view>
+        <view class="detail-scroll">
+          <view class="info"><text>当前位置</text><text>{{ batchDetail.object.location ? batchDetail.object.location.locationCode + ' · ' + batchDetail.object.location.locationName : '—' }}</text></view>
+          <view class="info"><text>实际内容</text><text>{{ contentStateNames[batchDetail.object.contentState || 'UNKNOWN'] }}</text></view>
+          <MaterialRows :materials="batchDetail.boxes[0].materials" show-batch />
+        </view>
+        <view class="detail-footer"><button @tap="detailCode = ''">关闭</button></view>
+      </view>
     </view>
     <view v-if="completedVehicle" class="modal-mask">
       <view class="modal handoff-modal" role="dialog" aria-modal="true" aria-label="是否发起缴库">
@@ -158,6 +208,7 @@ onBackPress(() => {
 </template>
 
 <style scoped lang="scss">
+.batch-count { padding-top: 14rpx; color: #59787e; font-size: 26rpx; }
 .box-orders { padding-left: 20rpx; }
 .application-page { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; padding-top: var(--status-bar-height, 0px); color: #254b54; }
 .app-nav { flex-shrink: 0; height: 88rpx; grid-template-columns: 104rpx 1fr 104rpx; padding: 0 16rpx; gap: 0; }

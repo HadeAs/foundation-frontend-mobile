@@ -69,5 +69,6 @@ export function useWarehouseApplicationPending() {
   }
 
   restore();
-  return { pending, storageError, sameScope, restore, select: (target: ContainerRef | null) => { selected.value = target; }, begin, settle };
+  const blocked = (code: string) => read().some(row => row.input.object.containerType === 'BOX' && row.input.object.containerCode === code);
+  return { pending, storageError, blocked, sameScope, restore, select: (target: ContainerRef | null) => { selected.value = target; }, begin, settle };
 }

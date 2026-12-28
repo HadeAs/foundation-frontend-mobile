@@ -62,7 +62,7 @@ describe('quick vehicle dispatch', () => {
   });
   it.each([400, 409])('starts a new UUID only after explicit rejection %s', async status => {
     vi.spyOn(api, 'getOptions').mockResolvedValue(snapshot()); const create = vi.spyOn(api, 'create').mockRejectedValue(new ApiRequestError('明确拒绝', status));
-    const flow = useLogisticsCreation(); await flow.scan('KW-1'); await flow.submit(flow.candidates.value[0]); if (status !== 409) await flow.refresh(); await flow.submit(flow.candidates.value[0]);
+    const flow = useLogisticsCreation(); await flow.scan('KW-1'); await flow.submit(flow.candidates.value[0]); await flow.submit(flow.candidates.value[0]);
     expect(create.mock.calls[1][0].requestId).not.toBe(create.mock.calls[0][0].requestId); expect(flow.options.value).not.toBeNull();
   });
   it('locks target changes, rescans and clearing on timeout, then clears the whole page after a successful retry', async () => {
@@ -72,7 +72,7 @@ describe('quick vehicle dispatch', () => {
     await flow.scan('KW-1');
     const [one, two] = flow.candidates.value;
     await flow.submit(one);
-    flow.clear(); await flow.submit(two); await flow.scan('CAR-2'); await flow.refresh();
+    flow.clear(); await flow.submit(two); await flow.scan('CAR-2');
     expect(create).toHaveBeenCalledOnce(); expect(get).toHaveBeenCalledOnce();
     expect(flow.pending.value?.destinationLocationCode).toBe('DEST-1');
     await flow.retry();
@@ -134,7 +134,7 @@ describe('quick vehicle dispatch', () => {
   });
   it('keeps a rescan dialog over sleep, blocks background actions, then dispatches only on tapping a destination', async () => {
     vi.spyOn(api, 'getOptions').mockResolvedValue(snapshot());
-    vi.spyOn(locations, 'getContainer').mockResolvedValue({ container: { ...snapshot().object, containerCode: 'CAR-2', version: 13 }, eligibility: { allowed: true } });
+    vi.spyOn(locations, 'getContainer').mockResolvedValue({ container: { ...snapshot().object, containerCode: 'CAR-2', version: 12 }, eligibility: { allowed: true } });
     const create = vi.spyOn(api, 'create').mockImplementation(async input => receipt(input));
     const wrapper = mount(LogisticsPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
     try {
@@ -148,8 +148,11 @@ describe('quick vehicle dispatch', () => {
       expect(wrapper.getComponent(ScanInput).props('modelValue')).toBe('');
       expect(wrapper.getComponent(ScanInput).props('placeholder')).toBe('可重扫新的料车');
       expect(wrapper.findAll('.target')).toHaveLength(1);
+      expect(wrapper.get('.target').text()).toContain('DEST-1');
       await wrapper.findAll('.floor')[1].trigger('tap');
-      expect(wrapper.findAll('.target')).toHaveLength(2);
+      expect(wrapper.findAll('.floor').map(item => item.attributes('aria-expanded'))).toEqual(['false', 'true']);
+      expect(wrapper.findAll('.target')).toHaveLength(1);
+      expect(wrapper.get('.target').text()).toContain('DEST-2');
       await scan('CAR-2');
       expect(wrapper.get('.dialog').text()).toContain('CAR-2');
       await wrapper.get('.target').trigger('tap');
@@ -157,16 +160,40 @@ describe('quick vehicle dispatch', () => {
       hooks.hide.forEach(fn => fn()); await scan('CAR-3'); hooks.show.forEach(fn => fn());
       expect(wrapper.get('.dialog').text()).toContain('CAR-2');
       expect(wrapper.get('.source').text()).toContain('CAR-1');
-      await wrapper.get('.dialog .primary').trigger('tap');
+      await wrapper.get('.dialog .primary').trigger('tap'); await flushPromises();
       expect(wrapper.get('.source').text()).toContain('CAR-2');
+      expect(wrapper.findAll('.floor').map(item => item.attributes('aria-expanded'))).toEqual(['false', 'true']);
+      expect(api.getOptions).toHaveBeenCalledOnce();
+      expect(wrapper.get('.target').text()).toContain('DEST-2');
       expect(create).not.toHaveBeenCalled();
       await wrapper.get('.target').trigger('tap'); await flushPromises();
-      expect(create.mock.lastCall?.[0]).toMatchObject({ object: { containerCode: 'CAR-2' }, version: 13, originLocationCode: 'KW-1' });
+      expect(create.mock.lastCall?.[0]).toMatchObject({ object: { containerCode: 'CAR-2' }, version: 12, originLocationCode: 'KW-1', destinationLocationCode: 'DEST-2' });
       expect(wrapper.find('.targets').exists()).toBe(false);
       expect(wrapper.get('.source').text()).not.toMatch(/CAR-2|KW-1/);
     } finally { wrapper.unmount(); }
   });
-  it('发货跳转仅提示发货料车，首扫库位才查目标，息屏不重查', async () => {
+  it('空库位能查看及搜索目标，补扫料车后才可点击发起', async () => {
+    const get = vi.spyOn(api, 'getOptions').mockResolvedValue({ ...snapshot(), object: null });
+    vi.spyOn(locations, 'getContainer').mockResolvedValue({ container: snapshot().object, eligibility: { allowed: true } });
+    const create = vi.spyOn(api, 'create').mockImplementation(async input => receipt(input));
+    const page = mount(LogisticsPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
+    try {
+      hooks.show.forEach(fn => fn());
+      const scan = async (code: string) => { page.getComponent(ScanInput).vm.$emit('scan', code); await flushPromises(); };
+      await scan('KW-1');
+      expect(page.getComponent(ScanInput).props('placeholder')).toBe('请补扫料车');
+      expect(page.get('.target').attributes('disabled')).toBeDefined();
+      await page.get('.search input').setValue('DEST-2');
+      await scan('CAR-1');
+      expect(page.get('.target').text()).toContain('DEST-2');
+      expect(page.get('.target').attributes('disabled')).toBeUndefined();
+      expect(get).toHaveBeenCalledOnce();
+      expect(create).not.toHaveBeenCalled();
+      await page.get('.target').trigger('tap'); await flushPromises();
+      expect(create.mock.lastCall?.[0]).toMatchObject({ object: { containerCode: 'CAR-1' }, destinationLocationCode: 'DEST-2' });
+    } finally { page.unmount(); }
+  });
+  it('发货跳转仅提示发货料车，扫描后才查目标，息屏不重查', async () => {
     const get = vi.spyOn(api, 'getOptions').mockResolvedValue(snapshot());
     const create = vi.spyOn(api, 'create').mockImplementation(async input => receipt(input));
     const wrapper = mount(LogisticsPage, { global: { stubs: { 'scroll-view': { template: '<div><slot /></div>' } } } });
