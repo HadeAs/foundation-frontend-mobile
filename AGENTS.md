@@ -14,6 +14,20 @@ This is a Vue 3 + TypeScript uni-app client. Under `src/`, route views are in `p
 
 Run tests and type checking before opening a pull request. Use HBuilderX for Android/App-Plus packaging and device-specific PDA validation.
 
+## 生成热更新包
+
+当用户要求“生成热更新包”时，直接按以下流程制作本地 WGT 包。仅讨论、记录或取消该流程时不要触发打包。
+
+1. 读取 `src/manifest.json` 的当前版本，将 `versionName` 最后一段数字加 1（如 `1.0.21` → `1.0.22`），将整数 `versionCode` 加 1（如 `121` → `122`）。保留 `appid`、其他配置和用户已有改动。同一次打包重试时沿用本次新版本。
+2. 在 HBuilderX 选中当前项目，执行“发行 → 原生 App-制作应用 wgt 包”。也可在项目根目录使用下方等效的 HBuilderX CLI 命令，将占位符替换为清单中的实际应用 ID 和新版本号。
+
+   ```sh
+   /Applications/HBuilderX.app/Contents/MacOS/cli publish app --type wgt --project "$PWD" --name "<appid>_<versionName>.wgt" --path "$PWD/unpackage/release"
+   ```
+
+3. 等待导出成功，检查本次生成的 WGT 包完整性，核对包内 `manifest.json` 的 `id`、`version.name` 和 `version.code` 与源清单一致。失败时说明原因，避免把旧包当成本次产物。
+4. 向用户展示新旧版本号、版本码，以及生成的 WGT 文件的可点击绝对路径。仅生成本地文件，未经用户要求不上传、不修改服务器更新参数。
+
 ## Coding Style & Naming Conventions
 
 Use two-space indentation, semicolons, and single quotes in TypeScript. Keep TypeScript strict and prefer explicit domain types over `any`. Vue components use `<script setup lang="ts">`; component filenames are PascalCase (`ScanInput.vue`), composables start with `use` (`usePdaScanner.ts`), and exported types use PascalCase. Keep page filenames lowercase where routes do (`pages/scan/index.vue`). No formatter or linter is configured, so preserve surrounding style and rely on `vue-tsc`.
